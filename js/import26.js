@@ -22,6 +22,8 @@ const cellStr = c => {
   if (c.kind === 'date') return c.date;
   return String(c.v).replace(/\s+/g, ' ').trim();
 };
+const nextWorkday = d => { let n = addDays(d, 1); if (dow(n) === 6) n = addDays(n, 1); return n; };
+const rowIsGrey = row => !!row && [...row.values()].some(c => fillIsGrey(c.fill));
 const fillIsGrey = h => { if (!h) return false; const [r, g, b] = hex2rgb(h.slice(1)); return Math.abs(r - g) < 12 && Math.abs(g - b) < 12 && r > 150 && r < 235; };
 const firstNum = t => { const m = /(\d[\d,]*(?:\.\d+)?)/.exec(t || ''); return m ? parseFloat(m[1].replace(/,/g, '')) : 0; };
 const validYmd = (y, m, d) => { const dt = new Date(y, m - 1, d); return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d; };
@@ -117,14 +119,18 @@ function parseSource(raw) {
   if (/חוזר|חור\b|מעסיק/.test(raw)) r.ctype = 'returning';
   else if (/חדש/.test(raw)) r.ctype = 'new';
   if (/וו?אצאפ|ווצאפ|וואטסאפ/.test(raw)) r.source = 'ווצאפ';
+  else if (/מייל|אימייל|אי-?מייל|דוא״?ל|email|e-mail/i.test(raw)) r.source = 'אימייל';
   else if (/עיתון/.test(raw)) r.source = 'עיתון';
+  else if (/פייסבוק|פיסבוק|פייס/.test(raw)) r.source = 'פייסבוק';
+  else if (/גוגל|גוגל מפות/.test(raw)) r.source = 'גוגל';
   else if (/המל|המצה/.test(raw)) {
     r.source = 'המלצה';
     let who = raw.replace(/חדש|המלצ(?:ה|ות)|המצה/g, ' ').replace(/[,()]/g, ' ').replace(/\s+/g, ' ').trim();
     if (/^מ(חבר|חברה|לקוח|משפחה|חנות|שכן)/.test(who)) who = who.slice(1);
     else if (/^מ[א-ת]{3,}/.test(who) && !/^(משה|מאיר|מרדכי|מנחם|מיכל|מיכאל|מתי|מנדל|מרים|מלכה)/.test(who)) who = who.slice(1);
     r.referredBy = who;
-  } else if (/שכן|חבר|מכיר|הייתי איתו|משפחה/.test(raw)) r.source = 'חבר / שכן';
+  } else if (/משפחה|(?:^|\s)אחי(?![א-ת])|אחותי|אבא שלי|אמא שלי|(?:^|\s)(?:אבא|אמא|סבא|סבתא)(?![א-ת])|גיס|בן דוד|בת דודה|הדוד שלי|הדודה שלי/.test(raw)) r.source = 'משפחה';
+  else if (/שכן|חבר|מכיר|הייתי איתו/.test(raw)) r.source = 'חבר / שכן';
   else if (/רחוב|בנין|דלת|פגש|ראה|ראיתי|מגנט|הצעתי/.test(raw)) r.source = 'פגישה ברחוב';
   else if (/שלח/.test(raw)) { r.source = 'המלצה'; r.referredBy = raw.replace(/שלח/, '').trim(); }
   else if (!r.ctype) r.source = 'אחר';
@@ -169,24 +175,30 @@ function parseIncomeWorkbook(book) {
     const warn = msg => out.warnings.push(`${sh.name}: ${msg}`);
     const ctx = { date: null, year: new Date().getFullYear(), anchor: null, pending: false, weekOffset: 0, dayIdx: 0 };
     const weekCol = cols.date !== undefined ? cols.date - 1 : 1;
-    let approx = 0;
+    let approx = 0, inferred = 0;
     let rowsRead = 0, jobsHere = 0;
+    // שורה אפורה = סיכום של יום. אחריה מתחיל היום הבא, גם אם לא כתוב תאריך
+    ctx.dayBreak = false; ctx.rowsSince = 0;
     const get = (r, k) => (cols[k] === undefined ? null : sh.cell(r, cols[k]));
     const wd = date => { let w = out.workdays.get(date); if (!w) out.workdays.set(date, w = { date, start: '', end: '', minutes: 0, note: '', off: false }); return w; };
     for (let r = head.row + 1; r <= sh.maxRow; r++) {
       if (!sh.rows.has(r)) continue;
       const nameRaw = cellStr(get(r, 'name'));
       const c = analyzeC(get(r, 'date'), ctx, warn);
-      if (c.date) { ctx.date = c.date; ctx.anchor = c.date; ctx.year = +c.date.slice(0, 4); ctx.pending = false; ctx.weekOffset = 0; ctx.dayIdx = 0; }
+      if (c.date) { ctx.date = c.date; ctx.anchor = c.date; ctx.year = +c.date.slice(0, 4); ctx.pending = false; ctx.weekOffset = 0; ctx.dayIdx = 0; ctx.dayBreak = false; }
+      const grey = rowIsGrey(sh.rows.get(r));
       // סימני סוף שבוע / סוף יום – משמשים להערכת תאריך לשורות שאין להן תאריך
       const wcell = sh.cell(r, weekCol), ccell = get(r, 'date');
       if (!nameRaw && wcell && wcell.kind === 'n' && wcell.v > 0) { ctx.pending = true; ctx.weekOffset++; ctx.dayIdx = 0; }
-      else if (ctx.pending && !nameRaw && ((ccell && ccell.kind === 'n') || fillIsGrey((get(r, 'name') || {}).fill))) ctx.dayIdx++;
+      else if (ctx.pending && !nameRaw && ((ccell && ccell.kind === 'n') || grey)) ctx.dayIdx++;
       const xs = { L: analyzeX(get(r, 'end'), 'L'), M: analyzeX(get(r, 'start'), 'M'), N: analyzeX(get(r, 'hours'), 'N') };
       const isNoteRow = !nameRaw || NOTE_ROW_RE.test(nameRaw);
+      const isSep = grey && isNoteRow;
       if (c.vacation && ctx.date && !(nameRaw && !isNoteRow)) { const w = wd(ctx.date); w.off = true; w.note = w.note || 'חופש'; }
       if (isNoteRow) {
         // שורת סיכום / הערה: שעות ותרומות שייכות ליום הנוכחי
+        if (isSep) { if (ctx.rowsSince > 0 || c.vacation) ctx.dayBreak = true; ctx.rowsSince = 0; }
+        else if (c.vacation || nameRaw) ctx.rowsSince++;
         if (!ctx.date) continue;
         const w = wd(ctx.date);
         if (nameRaw && /לא עבדתי|חופש/.test(nameRaw)) { w.off = true; w.note = nameRaw; }
@@ -203,9 +215,10 @@ function parseIncomeWorkbook(book) {
         continue;
       }
       // ---- שורת עבודה ----
-      rowsRead++;
-      let dateApprox = false;
-      if (ctx.pending && !c.date && ctx.anchor) {
+      rowsRead++; ctx.rowsSince++;
+      let dateApprox = false, dateInferred = false;
+      if (!ctx.pending && !c.date && ctx.dayBreak && ctx.date) { ctx.date = nextWorkday(ctx.date); ctx.dayBreak = false; dateInferred = true; inferred++; }
+      else if (ctx.pending && !c.date && ctx.anchor) {
         let d = addDays(weekStart(ctx.anchor), 7 * ctx.weekOffset), n = ctx.dayIdx;
         while (n > 0 || dow(d) === 6) { d = addDays(d, 1); if (dow(d) !== 6) n--; }
         ctx.date = d; dateApprox = true; approx++;
@@ -233,7 +246,7 @@ function parseIncomeWorkbook(book) {
       const job = {
         date, status: isQuote ? 'open' : 'closed', clientKey: normName(name),
         source: src.source, sourceRaw: src.raw, referredBy: src.referredBy, ctype: src.ctype,
-        description: desc, price: price || 0, materials: mats || 0, extra: 0, payments: [], tStart: '', tEnd: '', dur: 0, dateApprox,
+        description: desc, price: price || 0, materials: mats || 0, extra: 0, payments: [], tStart: '', tEnd: '', dur: 0, dateApprox, dateInferred,
       };
       // שעות: L = סיום, M = תחילה, N = יום עבודה כולל
       for (const [slot, x] of Object.entries(xs)) {
@@ -264,6 +277,8 @@ function parseIncomeWorkbook(book) {
       if (src.source && !cl.origin && src.ctype !== 'returning') { cl.origin = src.source; cl.referredBy = src.referredBy; }
     }
     if (approx) warn(`${approx} עבודות בסוף הטבלה לא היה להן תאריך – קיבלו תאריך משוער לפי השבוע בטבלה (מסומנות להשלמה)`);
+    if (inferred) warn(`${inferred} עבודות בלי תאריך קיבלו תאריך לפי השורות האפורות (סיכום יום) – היום הבא אחרי כל שורה אפורה`);
+    out.inferred = (out.inferred || 0) + inferred;
     out.approx = (out.approx || 0) + approx;
     out.sheets.push({ name: sh.name, jobs: jobsHere, rows: rowsRead });
   }
@@ -276,7 +291,7 @@ function parseIncomeWorkbook(book) {
     partial: closed.filter(j => paidOf(j) > 0 && paidOf(j) < num(j.price)).length,
     unpaid: closed.filter(j => num(j.price) > 0 && paidOf(j) === 0).length,
     noPrice: closed.filter(j => !num(j.price)).length,
-    quotes: out.jobs.length - closed.length, approx: out.approx || 0,
+    quotes: out.jobs.length - closed.length, approx: out.approx || 0, inferred: out.inferred || 0,
     revenue: sum(closed, j => num(j.price)), profit: sum(closed, profitOf),
     due: sum(closed, j => Math.max(0, num(j.price) - paidOf(j))),
     clients: out.clients.size, workdays: out.workdays.size,

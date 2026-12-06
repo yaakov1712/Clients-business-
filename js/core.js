@@ -95,6 +95,9 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4M8 22h8"/>',
+  send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 15l.7 2.1L22 18l-2.3.9L19 21l-.7-2.1L16 18l2.3-.9L19 15z"/>',
   star: '<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>',
 };
 const ic = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -225,7 +228,7 @@ const spanMin = (a, b) => { const x = hm2min(a), y = hm2min(b); if (x === null |
 // ---------- אחסון (IndexedDB) ----------
 const STORES = ['clients', 'jobs', 'money', 'events', 'purchases', 'workdays'];
 const DEFAULTS = {
-  sources: ['ווצאפ', 'המלצה', 'עיתון', 'חבר / שכן', 'פגישה ברחוב', 'פייסבוק', 'גוגל', 'אחר'],
+  sources: ['ווצאפ', 'אימייל', 'המלצה', 'משפחה', 'עיתון', 'חבר / שכן', 'פגישה ברחוב', 'פייסבוק', 'גוגל', 'אחר'],
   nationalities: ['ישראלי', 'אמריקאי', 'אנגלי', 'חוצניק'],
   methods: ['מזומן', 'ביט', 'פייבוקס', 'העברה בנקאית', 'צ׳ק', 'אשראי'],
   bizOutCats: ['חומרים למלאי', 'כלי עבודה', 'דלק', 'רכב', 'טלפון', 'פרסום', 'ביטוח', 'מס הכנסה', 'ביטוח לאומי', 'מע״מ', 'רואה חשבון', 'אחר'],
@@ -241,6 +244,8 @@ const DEFAULTS = {
   hebrewDefault: false,
   lastBackup: 0,
   timer: null,
+  aiKey: '',
+  aiModel: 'claude-sonnet-5-5',
 };
 const WITHDRAW = 'משיכה לפרטי';
 const S = { clients: [], jobs: [], money: [], events: [], purchases: [], workdays: [], settings: null };
@@ -270,6 +275,8 @@ async function loadAll() {
   for (const s of STORES) S[s] = await idb(s, 'readonly', os => os.getAll());
   const m = await idb('meta', 'readonly', os => os.get('settings'));
   S.settings = { ...structuredClone(DEFAULTS), ...(m ? m.value : {}) };
+  // מקורות הגעה חדשים (אימייל, משפחה) מתווספים גם למי שכבר שמר רשימה
+  for (const src of ['אימייל', 'משפחה']) if (!S.settings.sources.includes(src)) S.settings.sources.splice(Math.max(0, S.settings.sources.indexOf('אחר')), 0, src);
 }
 async function save(store, obj) {
   obj.updatedAt = Date.now();
@@ -346,6 +353,16 @@ function clientStats(id) {
     revenue: sum(closed, j => num(j.price)), profit: sum(closed, profitOf), due: sum(closed, dueOf),
     last: jobs[0] ? jobs[0].date : '',
   };
+}
+// זיהוי אוטומטי: האם זה לקוח קיים (לפי טלפון / שם), והאם הוא חוזר (כבר הייתה לו עבודה)
+function detectClient(name, phone) {
+  let c = findByPhone(phone)[0] || null;
+  if (!c && name) c = S.clients.find(x => normName(x.name) === normName(name)) || null;
+  if (!c) return { client: null, returning: false, prev: 0, kind: 'new' };
+  const jobs = S.jobs.filter(j => j.clientId === c.id);
+  const prev = jobs.length;
+  const closed = jobs.some(j => j.status === 'closed');
+  return { client: c, returning: closed, prev, kind: closed ? 'returning' : prev ? 'existing' : 'new' };
 }
 function findByPhone(phone) {
   const np = normPhone(phone);

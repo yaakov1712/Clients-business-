@@ -108,17 +108,20 @@ routes.cal = (_, p) => {
   else if (v === 'week') el = weekView(d, head);
   else el = dayView(d, head);
   $('#addev', el).onclick = () => eventSheet({ date: d });
-  el.addEventListener('click', e => {
+  const offs = [];
+  const on = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); offs.push(() => t.removeEventListener(ev, fn, o)); };
+  on(el, 'click', e => {
+    if (Date.now() < calDragBlockUntil) { e.stopPropagation(); return; }
     const it = e.target.closest('[data-open]');
     if (it) { e.stopPropagation(); const [k, id] = it.dataset.open.split(':'); openItem(k, id); return; }
     const slot = e.target.closest('[data-slot]');
-    if (slot) { const [dt, min] = slot.dataset.slot.split('@'); const rect = slot.getBoundingClientRect(); const y = (e.clientY - rect.top) / slot.dataset.hh * 60; const m = Math.max(0, Math.min(23 * 60, Math.floor(y / 30) * 30)); eventSheet({ date: dt, start: min2hm(m), end: min2hm(m + 60) }); }
+    if (slot) { if (e.target.closest('.evb')) return; const [dt, min] = slot.dataset.slot.split('@'); const rect = slot.getBoundingClientRect(); const y = (e.clientY - rect.top) / slot.dataset.hh * 60; const m = Math.max(0, Math.min(23 * 60, Math.floor(y / 30) * 30)); eventSheet({ date: dt, start: min2hm(m), end: min2hm(m + 60) }); }
   });
   // החלקה בין ימים/שבועות/חודשים (ב-RTL: החלקה ימינה = הבא)
   let x0 = null, y0 = 0;
-  el.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  el.addEventListener('touchend', e => {
-    if (x0 === null) return;
+  on(el, 'touchstart', e => { x0 = (e.target.closest('.evb') || calDragActive) ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  on(el, 'touchend', e => {
+    if (x0 === null || calDragActive) { x0 = null; return; }
     const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) go(calUrl(v, dx > 0 ? next : prev));
   }, { passive: true });
@@ -130,9 +133,122 @@ routes.cal = (_, p) => {
     else if (d === t || (v === 'week' && weekStart(d) === weekStart(t))) hour = Math.max(0, new Date().getHours() - 2);
     const sc = $('.hscroll', el);
     requestAnimationFrame(() => { sc.scrollTop = hour * hh; });
+    bindCalDrag(el, hh, on, offs);
   }
   void step;
+  return () => offs.forEach(f => f());
 };
+
+// ---------- גרירה ביומן: להזיז / לשנות משך / ליצור טווח, כמו ביומן של גוגל ----------
+let calDragBlockUntil = 0, calDragActive = false;
+const snap15 = m => Math.round(m / 15) * 15;
+
+async function moveCalItem(kind, id, date, s, e) {
+  if (kind === 'event') {
+    const o = S.events.find(x => x.id === id); if (!o) return;
+    await save('events', { ...o, date, allDay: false, start: min2hm(s), end: min2hm(e) });
+  } else if (kind === 'job') {
+    const o = S.jobs.find(x => x.id === id); if (!o) return;
+    const n = { ...o, date, tStart: min2hm(s), tEnd: min2hm(e), dur: 0 };
+    if (n.imported) n.edited = true;
+    (n.payments || []).forEach(p => { if (p.date === o.date) p.date = date; });
+    await save('jobs', n);
+  } else if (kind === 'trip') {
+    const o = S.purchases.find(x => x.id === id); if (!o) return;
+    await save('purchases', { ...o, date, leave: min2hm(s), back: min2hm(e), minutes: 0 });
+  }
+}
+
+function bindCalDrag(root, hh, on, offs) {
+  const cols = () => $$('.hcol[data-slot]', root);
+  const colAt = x => { const cs = cols(); return cs.find(c => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right; }) || cs.reduce((b, c) => { const r = c.getBoundingClientRect(); const d = Math.min(Math.abs(x - r.left), Math.abs(x - r.right)); return !b || d < b.d ? { c, d } : b; }, null).c; };
+  const dateOf = c => c.dataset.slot.split('@')[0];
+  const sc = $('.hscroll', root);
+  let st = null;
+  const tip = document.createElement('div'); tip.className = 'dragtip'; tip.hidden = true; document.body.appendChild(tip);
+
+  const begin = (ev, mode, block, col) => { st = { mode, block, col, pid: ev.pointerId, x0: ev.clientX, y0: ev.clientY, active: false, touch: ev.pointerType !== 'mouse', timer: null };
+    if (block) { st.s = +block.dataset.s; st.e = +block.dataset.e; const [k, id] = block.dataset.open.split(':'); st.kind = k; st.id = id; st.origDate = dateOf(col); st.origParent = block.parentNode; }
+    if (mode === 'new') st.origDate = dateOf(col);
+    // מגע: לחיצה ארוכה מפעילה גרירה; עכבר: גרירה מיד; ידית שינוי גודל: מיד
+    if (st.touch && mode !== 'resize') st.timer = setTimeout(() => activate(), 320);
+    if (mode === 'resize') activate();
+  };
+  const activate = () => {
+    if (!st || st.active) return;
+    st.active = true; calDragActive = true; clearTimeout(st.timer);
+    if (st.block) st.block.classList.add('dragging');
+    if (navigator.vibrate) navigator.vibrate(12);
+    if (st.mode === 'new') {
+      const r = st.col.getBoundingClientRect(); st.anchor = Math.max(0, Math.min(1425, snap15((st.y0 - r.top) / hh * 60 - 7)));
+      const g = document.createElement('div'); g.className = 'evb ghost'; g.style.cssText = 'right:0;width:calc(100% - 2px);--c:#3b82f6'; st.col.appendChild(g); st.block = g; st.s = st.anchor; st.e = st.anchor + 30;
+    }
+    update(st.x0, st.y0);
+  };
+  const minAt = (col, y) => (y - col.getBoundingClientRect().top) / hh * 60;
+  const update = (x, y) => {
+    if (!st || !st.active) return;
+    const b = st.block;
+    if (st.mode === 'new') {
+      const m = Math.max(0, Math.min(1440, snap15(minAt(st.col, y))));
+      if (m >= st.anchor) { st.s = st.anchor; st.e = Math.max(st.anchor + 15, m); } else { st.s = m; st.e = st.anchor; }
+    } else if (st.mode === 'resize') {
+      const m = snap15(minAt(st.col, y));
+      st.ne = Math.max(st.s + 15, Math.min(1440, m)); st.ns = st.s; st.ndate = st.origDate;
+    } else {
+      const col = colAt(x), dur = st.e - st.s;
+      const m = snap15(st.s + (y - st.y0) / hh * 60);
+      st.ns = Math.max(0, Math.min(1440 - dur, m)); st.ne = st.ns + dur; st.ndate = dateOf(col);
+      if (b.parentNode !== col) { col.appendChild(b); b.style.right = '0'; b.style.width = 'calc(100% - 2px)'; }
+    }
+    const s = st.mode === 'new' ? st.s : st.ns, e = st.mode === 'new' ? st.e : st.ne;
+    b.style.top = s / 60 * hh + 'px'; b.style.height = Math.max(18, (e - s) / 60 * hh - 2) + 'px';
+    tip.hidden = false; tip.textContent = `${min2hm(s)}–${min2hm(e % 1440 || (e ? 1440 : 0))}${st.ndate && st.ndate !== st.origDate ? ' · ' + fmtDM(st.ndate) : ''}`;
+    tip.style.left = Math.max(8, Math.min(innerWidth - 120, x - 50)) + 'px'; tip.style.top = Math.max(8, y - 64) + 'px';
+    // גלילה אוטומטית בקצה
+    const r = sc.getBoundingClientRect(); st.scroll = y < r.top + 40 ? -8 : y > r.bottom - 40 ? 8 : 0;
+  };
+  let raf = 0;
+  const loop = () => { if (st && st.active && st.scroll) { sc.scrollTop += st.scroll; update(st.lx, st.ly); } raf = requestAnimationFrame(loop); };
+  const end = async cancel => {
+    if (!st) return; const s0 = st; st = null; clearTimeout(s0.timer); cancelAnimationFrame(raf); tip.hidden = true;
+    if (!s0.active) { calDragActive = false; return; }
+    calDragBlockUntil = Date.now() + 400; setTimeout(() => (calDragActive = false), 60);
+    if (cancel) { render(); return; }
+    if (s0.mode === 'new') { s0.block.remove(); eventSheet({ date: s0.origDate, start: min2hm(s0.s), end: min2hm(s0.e >= 1440 ? 1439 : s0.e) }); return; }
+    const changed = s0.ns !== s0.s || s0.ne !== s0.e || s0.ndate !== s0.origDate;
+    if (!changed) { render(); return; }
+    await moveCalItem(s0.kind, s0.id, s0.ndate, s0.ns, s0.ne);
+    toast(`הועבר ל-${min2hm(s0.ns)}${s0.ndate !== s0.origDate ? ' · ' + fmtDM(s0.ndate) : ''}`, 'clock');
+    render();
+  };
+
+  on(root, 'pointerdown', e => {
+    if (st || e.button > 0) return;
+    const rs = e.target.closest('.rs'), blk = e.target.closest('.evb:not(.ghost)'), col = e.target.closest('.hcol[data-slot]');
+    if (!col) return;
+    if (rs && blk) { e.preventDefault(); begin(e, 'resize', blk, col); }
+    else if (blk) begin(e, 'move', blk, col);
+    else begin(e, 'new', null, col);
+    st.lx = e.clientX; st.ly = e.clientY; cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+  });
+  on(window, 'pointermove', e => {
+    if (!st) return;
+    st.lx = e.clientX; st.ly = e.clientY;
+    if (!st.active) {
+      const moved = Math.hypot(e.clientX - st.x0, e.clientY - st.y0);
+      if (st.touch) { if (moved > 8) { clearTimeout(st.timer); st = null; } }   // המשתמש גולל – לא גרירה
+      else if (moved > 4) activate();
+      return;
+    }
+    e.preventDefault(); update(e.clientX, e.clientY);
+  }, { passive: false });
+  on(window, 'touchmove', e => { if (calDragActive || (st && st.active)) e.preventDefault(); }, { passive: false });
+  on(window, 'pointerup', () => end(false));
+  on(window, 'pointercancel', () => { if (st && st.active && st.touch) end(true); else if (st) { clearTimeout(st.timer); st = null; } });
+  on(root, 'contextmenu', e => { if (e.target.closest('.evb,.hcol')) e.preventDefault(); });
+  offs.push(() => { cancelAnimationFrame(raf); tip.remove(); calDragActive = false; st = null; });
+}
 
 function monthView(d, head) {
   const t = today(), [y, m] = d.split('-').map(Number);
@@ -163,8 +279,8 @@ function hourColumn(hh) {
 function blocks(items, hh, withTime) {
   return layoutItems(items).map(i => {
     const w = 100 / i.cols;
-    return `<div class="evb${i.kind !== 'event' ? ' soft' : ''}" data-open="${i.kind}:${i.id}" style="top:${i.s / 60 * hh}px;height:${Math.max(18, (i.e - i.s) / 60 * hh - 2)}px;right:${i.col * w}%;width:calc(${w}% - 2px);--c:${i.color}">
-      <b>${esc(i.title)}</b>${withTime ? `<small>${i.timeLabel}${i.sub ? ' · ' + esc(i.sub) : ''}</small>` : ''}</div>`;
+    return `<div class="evb${i.kind !== 'event' ? ' soft' : ''}" data-open="${i.kind}:${i.id}" data-s="${i.s}" data-e="${i.e}" style="top:${i.s / 60 * hh}px;height:${Math.max(18, (i.e - i.s) / 60 * hh - 2)}px;right:${i.col * w}%;width:calc(${w}% - 2px);--c:${i.color}">
+      <b>${esc(i.title)}</b>${withTime ? `<small>${i.timeLabel}${i.sub ? ' · ' + esc(i.sub) : ''}</small>` : ''}${i.kind === 'off' ? '' : '<span class="rs"></span>'}</div>`;
   }).join('');
 }
 function nowLine(date, hh) {

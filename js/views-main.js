@@ -24,7 +24,7 @@ function timerCard() {
   if (!t) return `<div class="card"><div class="card-title"><span>מעקב זמן</span><span class="small faint">נכנסתי ← שמתי באוטו</span></div>
     <div class="btn-row"><button class="btn primary" id="t-job">${ic('play', 'sm')}הגעתי ללקוח</button><button class="btn" id="t-trip">${ic('truck', 'sm')}יצאתי לקניות</button></div></div>`;
   const s = new Date(t.start);
-  return `<div class="card timer-run"><div class="card-title"><span>${t.kind === 'job' ? 'אצל לקוח' : 'בדרך לחנות'} · מ-${pad(s.getHours())}:${pad(s.getMinutes())}</span><span class="pill warn">רץ</span></div>
+  return `<div class="card timer-run"><div class="card-title"><span>${t.kind === 'job' ? 'אצל ' + (t.clientName ? esc(t.clientName) : 'לקוח') : 'בדרך ל' + (t.store ? esc(t.store) : 'חנות')} · מ-${pad(s.getHours())}:${pad(s.getMinutes())}</span><span class="pill warn">רץ</span></div>
     <div class="timer-clock num" id="t-clock">${fmtElapsed(Date.now() - t.start)}</div>
     <div class="btn-row"><button class="btn primary" id="t-done">${ic('check', 'sm')}${t.kind === 'job' ? 'סיימתי – שמתי באוטו' : 'חזרתי'}</button><button class="btn danger" id="t-cancel" style="flex:0 0 auto">ביטול</button></div></div>`;
 }
@@ -186,8 +186,10 @@ routes.job = (id, p) => {
         <label class="field"><span>כתובת</span><input name="address" list="dl-addr" placeholder="רחוב ומספר, ${esc(st.city)}"></label>
         <datalist id="dl-addr">${addrs.map(a => `<option value="${esc(a)}">`).join('')}</datalist>
         <div class="field"><span class="flabel">מוצא</span>${choiceHTML('nationality', st.nationalities, '').replace('data-choice', 'data-allow-off data-choice')}</div>
-        <div class="field${m('source')}"><span class="flabel">מאיפה הגיע</span>${choiceHTML('source', st.sources, j.source || '').replace('data-choice', 'data-allow-off data-choice')}</div>
-        <label class="field ref-only"><span>מי המליץ?</span><input name="referredBy" list="dl-clients" value="${esc(j.referredBy || '')}"></label>
+        <div class="field src-only${m('source')}"><span class="flabel">מאיפה הגיע</span>${choiceHTML('source', st.sources, j.source || '').replace('data-choice', 'data-allow-off data-choice')}</div>
+        <label class="field src-only"><span>או כתוב חופשי – יזהה לבד (למשל: "המלצה מכהן", "מייל", "אחי")</span><input name="sourceText" value="${esc(j.sourceRaw || '')}"></label>
+        <div class="field src-only" id="src-detect" style="padding-top:0"></div>
+        <label class="field ref-only src-only"><span>מי המליץ?</span><input name="referredBy" list="dl-clients" value="${esc(j.referredBy || '')}"></label>
         <datalist id="dl-clients">${S.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
         <div class="field"><span class="flabel">חדש / חוזר</span>${choiceHTML('ctype', Object.values(ctLabels), ctLabels[j.ctype || ''])}</div>
       </div>
@@ -247,14 +249,36 @@ routes.job = (id, p) => {
   }
   function refreshBadge() {
     const box = $('#cbadge', el);
-    if (!selected) { box.innerHTML = E.cname.value || E.phone.value ? `<div class="cbadge new">${avatar(E.cname.value || '+')}<div class="main"><b>לקוח חדש</b><br>יישמר ברשימת הלקוחות</div></div>` : ''; return; }
+    if (!selected) {
+      f.removeAttribute('data-returning');
+      const det = E.cname.value.trim() || E.phone.value.trim() ? detectClient(E.cname.value.trim(), E.phone.value.trim()) : null;
+      if (det && det.client) {
+        box.innerHTML = `<div class="cbadge">${avatar(det.client.name)}<div class="main"><b>${det.returning ? 'נראה שזה לקוח חוזר' : 'לקוח קיים'}: ${esc(det.client.name)}</b><br><span class="small">${det.prev} פניות קודמות${det.client.phone ? ' · ' + esc(det.client.phone) : ''}</span></div><button type="button" class="btn sm primary" id="pickdet">זה הוא</button></div>`;
+        $('#pickdet', box).onclick = () => fillClient(det.client);
+        return;
+      }
+      box.innerHTML = E.cname.value || E.phone.value ? `<div class="cbadge new">${avatar(E.cname.value || '+')}<div class="main"><b>לקוח חדש</b><br>יישמר ברשימת הלקוחות · בחר מאיפה הגיע</div></div>` : '';
+      return;
+    }
     const s = clientStats(selected.id), prev = s.jobs.filter(x => x.id !== j.id);
-    box.innerHTML = `<div class="cbadge">${avatar(selected.name)}<div class="main"><b>${prev.length ? 'לקוח חוזר' : 'לקוח קיים'}</b> · ${prev.length} פניות קודמות · ${money(s.revenue)}
+    const retNow = prev.some(x => x.status === 'closed' && x.date <= (E.date.value || j.date));
+    f.toggleAttribute('data-returning', retNow);
+    box.innerHTML = `<div class="cbadge">${avatar(selected.name)}<div class="main"><b>${retNow ? 'לקוח חוזר · נקבע אוטומטית' : prev.length ? 'לקוח קיים' : 'לקוח קיים'}</b> · ${prev.length} פניות קודמות · ${money(s.revenue)}
       ${s.due > 0 ? `<br><b style="color:var(--bad)">חוב פתוח ${money(s.due)}</b>` : ''}${selected.notes ? `<br><span class="small">${esc(selected.notes)}</span>` : ''}</div>
       <button type="button" class="link-btn" id="unlink">${ic('x', 'sm')}אחר</button></div>`;
     $('#unlink', box).onclick = () => { selected = null; E.cname.value = ''; E.phone.value = ''; E.address.value = ''; setChoice(el, 'nationality', ''); refreshBadge(); E.cname.focus(); };
   }
   E.cname.addEventListener('input', refreshBadge);
+  const detectSrc = () => {
+    const r = parseSource(E.sourceText.value), box = $('#src-detect', el);
+    if (!E.sourceText.value.trim()) { box.innerHTML = ''; return; }
+    if (r.source) { setChoice(el, 'source', r.source); f.toggleAttribute('data-ref', r.source === 'המלצה'); }
+    if (r.referredBy) E.referredBy.value = r.referredBy;
+    if (r.ctype) setChoice(el, 'ctype', ctLabels[r.ctype]);
+    box.innerHTML = r.source || r.ctype ? `<span class="pill good">זוהה: ${esc(r.source || '')}${r.referredBy ? ' · ' + esc(r.referredBy) : ''}${r.ctype ? ' · ' + (r.ctype === 'new' ? 'חדש' : 'חוזר') : ''}</span>` : '';
+  };
+  E.sourceText.addEventListener('input', detectSrc);
+  E.date.addEventListener('change', refreshBadge);
   E.phone.addEventListener('input', () => {
     const hint = $('#phone-hint', el);
     const mt = findByPhone(E.phone.value).filter(c => !selected || c.id !== selected.id);
@@ -311,7 +335,7 @@ routes.job = (id, p) => {
 
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    const name = E.cname.value.trim(), phone = E.phone.value.trim(), srcV = choiceVal(el, 'source');
+    const name = E.cname.value.trim(), phone = E.phone.value.trim(), srcV = f.hasAttribute('data-returning') ? '' : choiceVal(el, 'source');
     if (!name && !phone) return toast('צריך לפחות שם או טלפון', 'alert');
     let c = selected ? { ...selected } : null;
     if (!c) {
@@ -326,7 +350,7 @@ routes.job = (id, p) => {
     const ctRev = Object.fromEntries(Object.entries(ctLabels).map(([k, v]) => [v, k]));
     const hasTimes = E.tStart.value && E.tEnd.value;
     Object.assign(j, {
-      date: E.date.value, status: f.dataset.status, clientId: c.id, source: srcV,
+      date: E.date.value, status: f.dataset.status, clientId: c.id, source: srcV, sourceRaw: E.sourceText.value.trim() || j.sourceRaw || '',
       referredBy: srcV === 'המלצה' ? E.referredBy.value.trim() : '', ctype: ctRev[choiceVal(el, 'ctype')] || '',
       description: E.description.value.trim(), price: num(E.price.value), materials: num(E.materials.value), extra: num(E.extra.value),
       tStart: E.tStart.value, tEnd: E.tEnd.value, dur: hasTimes ? 0 : parseDur(E.dur.value),

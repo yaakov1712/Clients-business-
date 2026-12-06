@@ -119,7 +119,7 @@ routes.import = () => {
   const el = app(`
     <div class="topnav">${backBtn('#more', 'עוד')}<div class="title">ייבוא מאקסל</div><span></span></div>
     <div class="card"><div class="empty" style="padding:10px 0 4px"><div class="ei">${ic('upload', 'lg')}</div><b>בחר את קובץ האקסל של ההכנסות</b>
-      <div class="small">האפליקציה קוראת את כל הלשוניות שיש בהן "שם הלקוח", כולל הצבעים: כחול = שולם, כתום = לא שולם.</div>
+      <div class="small">האפליקציה קוראת את כל הלשוניות שיש בהן "שם הלקוח", כולל הצבעים: כחול = שולם, כתום = לא שולם, ושורה אפורה = סוף יום (כך האפליקציה יודעת את התאריך גם כשלא כתוב).</div>
       <label class="btn primary" style="margin-top:14px">${ic('file', 'sm')}בחר קובץ<input type="file" id="file" hidden accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div></div>
     <details class="card"><summary class="link-btn">איך משיגים את הקובץ בטלפון?</summary><div class="prose small muted" style="margin-top:8px">
       <p>באפליקציית <b>Google Sheets</b>: פתח את הגיליון ← ⋮ ← <b>שיתוף וייצוא</b> ← <b>שמירה בפורמט Excel (.xlsx)</b> ← "שמור בקבצים".</p>
@@ -153,6 +153,7 @@ routes.import = () => {
         ${s.partial ? `<tr><td>${pill('שולם חלקית', 'warn')}</td><td>${s.partial}</td></tr>` : ''}
         ${s.quotes ? `<tr><td>הצעות מחיר (בבירור)</td><td>${s.quotes}</td></tr>` : ''}
         ${s.noPrice ? `<tr><td>${pill('חסר סכום', 'info')} להשלמה</td><td>${s.noPrice}</td></tr>` : ''}
+        ${s.inferred ? `<tr><td>${pill('תאריך הוסק', 'info')} לפי שורות אפורות (סיכום יום)</td><td>${s.inferred}</td></tr>` : ''}
         ${s.approx ? `<tr><td>${pill('תאריך משוער', 'info')} (בלי תאריך בטבלה)</td><td>${s.approx}</td></tr>` : ''}
         <tr class="sub"><td>לקוחות חדשים באפליקציה</td><td>${newC}</td></tr>
         <tr class="sub"><td>ימי עבודה עם שעות / חופש</td><td>${s.workdays}${s.vacations ? ` (${s.vacations} חופש)` : ''}</td></tr>
@@ -191,7 +192,7 @@ routes.backup = () => {
     <div class="card"><b>ייצוא לאקסל</b><div class="small muted">כל העבודות כקובץ CSV שנפתח באקסל / גוגל שיטס.</div><button class="btn" id="csv" style="margin-top:10px">${ic('file', 'sm')}ייצוא עבודות</button></div>
     <details class="card"><summary class="link-btn" style="color:var(--bad)">מחיקת כל הנתונים</summary><button class="btn danger" id="wipe" style="margin-top:10px">${ic('trash', 'sm')}מחק הכל מהמכשיר</button></details>`);
   $('#backup', el).onclick = async () => {
-    const data = JSON.stringify({ app: 'handyman-business', version: 2, exportedAt: new Date().toISOString(), settings: S.settings, ...Object.fromEntries(STORES.map(s => [s, S[s]])) });
+    const data = JSON.stringify({ app: 'handyman-business', version: 2, exportedAt: new Date().toISOString(), settings: { ...S.settings, aiKey: '' }, ...Object.fromEntries(STORES.map(s => [s, S[s]])) });
     const name = `גיבוי-העסק-${today()}.json`, file = new File([data], name, { type: 'application/json' });
     let shared = false;
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); shared = true; } catch (_) { /* בוטל */ } }
@@ -207,7 +208,7 @@ routes.backup = () => {
       if (!confirm(`לשחזר ${d.clients.length} לקוחות ו-${d.jobs.length} עבודות? המידע הנוכחי יוחלף.`)) return;
       await wipeAll();
       for (const s of STORES) if (d[s] && d[s].length) await saveMany(s, d[s]);
-      S.settings = { ...structuredClone(DEFAULTS), ...d.settings }; await saveSettings();
+      S.settings = { ...structuredClone(DEFAULTS), ...d.settings, aiKey: S.settings.aiKey || '' }; await saveSettings();
       toast('שוחזר', 'checkc'); go('#home');
     } catch (_) { toast('קובץ גיבוי לא תקין', 'alert'); }
   };
