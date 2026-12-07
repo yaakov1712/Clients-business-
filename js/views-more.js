@@ -308,5 +308,21 @@ function openAddMenu() {
   if (qp) history.replaceState(null, '', location.pathname + '#caller?phone=' + encodeURIComponent(qp));
   window.addEventListener('hashchange', () => { closeSheet(); render(); });
   render();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // בדיקת עדכון בכל פתיחה וחזרה לאפליקציה
+      const check = () => reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+      setInterval(check, 30 * 60 * 1000);
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || $('#upd')) return;
+      const b = document.createElement('div');
+      b.id = 'upd';
+      b.innerHTML = `${ic('refresh', 'sm')}<span>יש גרסה חדשה של האפליקציה</span><button type="button">רענן</button>`;
+      b.querySelector('button').onclick = () => location.reload();
+      document.body.appendChild(b);
+    });
+  }
 })();

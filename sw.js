@@ -1,6 +1,6 @@
 // Service worker: שומר את קבצי האפליקציה כדי שתעבוד בלי אינטרנט.
 // בכל שינוי בקבצים – להעלות את מספר הגרסה.
-const CACHE = 'handyman-v3';
+const CACHE = 'handyman-v4';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/core.js', 'js/xlsx.js', 'js/import26.js', 'js/ui.js', 'js/views-main.js', 'js/views-money.js', 'js/views-cal.js', 'js/agent.js', 'js/views-more.js',
   'fonts/rubik-hebrew-wght-normal.woff2', 'fonts/rubik-latin-wght-normal.woff2',
