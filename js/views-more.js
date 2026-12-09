@@ -112,8 +112,22 @@ routes.more = () => {
     <div class="card flush"><ul class="list">
       ${row('#caller', 'b6', 'incoming', 'מי מתקשר?', 'זיהוי לקוח לפי מספר')}
       ${row('#settings', 'b7', 'sliders', 'הגדרות', 'יתרות פתיחה, רשימות, מעשר, התקנה')}
+      <li><button type="button" class="set-row" id="updnow" style="width:100%;text-align:inherit;background:none;border:0;font:inherit;color:inherit"><span class="si b2">${ic('refresh')}</span><div class="main">בדוק עדכון<div class="d">גרסה ${APP_VERSION} · טוען את הגרסה האחרונה (הנתונים לא נמחקים)</div></div></button></li>
     </ul></div>`);
+  $('#updnow').onclick = forceUpdate;
 };
+
+// טעינה מחדש של קבצי האפליקציה מהאינטרנט. מוחק רק את קבצי הקוד השמורים, לא את הנתונים (IndexedDB)
+async function forceUpdate() {
+  if (navigator.onLine === false) return toast('צריך אינטרנט כדי לעדכן', 'alert');
+  toast('בודק עדכון…', 'refresh');
+  try {
+    const regs = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistrations() : [];
+    await Promise.all(regs.map(r => r.update().catch(() => {})));
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch (_) { /* ignore */ }
+  location.replace(location.pathname + '?v=' + Date.now() + '#more');
+}
 
 // ---------- ייבוא מאקסל ----------
 routes.import = () => {

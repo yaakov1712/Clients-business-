@@ -580,7 +580,7 @@ function agOpen() {
   let d = $('#agent');
   if (!d) { d = document.createElement('dialog'); d.id = 'agent'; document.body.appendChild(d); d.addEventListener('click', e => { if (e.target === d) d.close(); }); }
   d.innerHTML = `<div class="sheet ag"><div class="grab"></div>
-    <div class="ag-head"><button class="link-btn" id="ag-set" aria-label="הגדרות">${ic('sliders', 'sm')}</button><h2>הסוכן שלי</h2><button class="link-btn" id="ag-x" aria-label="סגור">${ic('x', 'sm')}</button></div>
+    <div class="ag-head"><button class="link-btn" id="ag-set" aria-label="הגדרות">${ic('sliders', 'sm')}</button><h2>הסוכן שלי <span class="small muted">v${APP_VERSION}</span></h2><button class="link-btn" id="ag-x" aria-label="סגור">${ic('x', 'sm')}</button></div>
     <div id="ag-msgs" class="ag-msgs"></div>
     <div class="ag-chips">${['התחלתי לעבודה', 'יצאתי לקניות', 'סיימתי קניות', 'הגעתי ללקוח', 'סיימתי אצל הלקוח', 'כמה נשאר לי נטו היום?', 'סיכום השבוע', 'מה ביומן מחר?', 'מי חייב לי כסף?', 'סיכום החודש'].map(x => `<button type="button">${x}</button>`).join('')}</div>
     <form id="ag-f" class="ag-bar"><button type="button" class="round ag-mic" id="ag-mic" aria-label="הקלטה">${ic('mic')}</button>
