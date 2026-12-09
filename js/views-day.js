@@ -35,8 +35,29 @@ async function dayLog(action, o = {}, saver = save) {
   } else if (action !== 'get') return { error: 'פעולה לא מוכרת' };
   if (action !== 'get') { w.imported = false; await saver('workdays', w); }
   const st = dayStats(date);
-  return { ok: true, date, wake: st.wake, left_for_work: st.start, end: st.end, work_total_min: st.total, at_clients_min: st.work, shopping_travel_min: st.travel, prayer_min: st.prayerMin, net_work_min: st.net, awake_min: st.awake,
-    prayers: st.prayers.map(p => ({ kind: p.kind, start: p.start, end: p.end || undefined })), open_prayer: st.prayers.filter(p => p.start && !p.end).map(p => p.kind)[0] };
+  return { ok: true, ...daySummary(date) };
+}
+
+// סיכום יום מלא (שעות + כסף) – משמש את המסך ואת הסוכן
+function daySummary(date) {
+  const st = dayStats(date), c = st.cash;
+  return { date, wake: st.wake, left_for_work: st.start, end: st.end, work_total_min: st.total, at_clients_min: st.work, in_stores_min: st.travel, on_the_road_min: st.road,
+    prayer_min: st.prayerMin, prayer_during_work_min: st.prayerIn, net_work_min: st.net, awake_min: st.awake,
+    prayers: st.prayers.map(p => ({ kind: p.kind, start: p.start, end: p.end || undefined })), open_prayer: st.prayers.filter(p => p.start && !p.end).map(p => p.kind)[0],
+    clients: st.jobs.map(j => { const cl = clientById(j.clientId); return { client: cl && cl.name, start: j.tStart || undefined, end: j.tEnd || undefined, minutes: durOf(j) || undefined, price: num(j.price) || undefined, parts: num(j.materials) + num(j.extra) || undefined, net: j.status === 'closed' ? profitOf(j) : undefined, status: j.status }; }),
+    stores: st.trips.map(p => ({ store: p.store, amount: num(p.amount) || undefined, items: p.note || undefined, from: p.leave || undefined, to: p.back || undefined })),
+    money: { charged: c.revenue, parts: c.parts, net_from_jobs: c.profit, collected_today: c.collected, store_purchases: c.purchases, other_business_expenses: c.otherBizOut, donations: c.donations,
+      donation_list: c.gifts.map(m => ({ amount: num(m.amount), to: m.note || undefined, time: m.time || undefined })) } };
+}
+
+// סיכום שבוע (ראשון עד שבת) – שעות וכסף לכל יום
+function weekSummary(date) {
+  const ws = weekStart(date || today());
+  const days = Array.from({ length: 7 }, (_, i) => dayStats(addDays(ws, i)));
+  const t = k => sum(days, d => d[k]), tc = k => sum(days, d => d.cash[k]);
+  return { from: ws, to: addDays(ws, 6), work_days: days.filter(d => d.total > 0).length, work_total_min: t('total'), net_work_min: t('net'), at_clients_min: t('work'), in_stores_min: t('travel'), on_the_road_min: t('road'), prayer_during_work_min: t('prayerIn'),
+    charged: tc('revenue'), parts: tc('parts'), net_from_jobs: tc('profit'), collected: tc('collected'), store_purchases: tc('purchases'), other_business_expenses: tc('otherBizOut'), donations: tc('donations'),
+    by_day: days.filter(d => d.total || d.cash.revenue || d.cash.donations).map(d => ({ date: d.date, day: DAYS[dow(d.date)], from: d.start || undefined, to: d.end || undefined, total_min: d.total, clients_min: d.work, stores_min: d.travel, road_min: d.road, net_from_jobs: d.profit })) };
 }
 
 // ---------- כרטיס בבית ----------
@@ -79,6 +100,7 @@ routes.day = (_, p) => {
   for (const j of st.jobs) if (j.tStart) { const c = clientById(j.clientId); ev.push({ t: j.tStart, icon: 'checkc', title: 'אצל ' + (c ? c.name : 'לקוח'), sub: j.tEnd ? `עד ${j.tEnd} · ${fmtDur(durOf(j))}` : '', cls: 'b3', href: '#job/' + j.id }); }
   for (const x of st.trips) if (x.leave) ev.push({ t: x.leave, icon: 'cart', title: 'קניות' + (x.store ? ' · ' + x.store : ''), sub: x.back ? `חזרתי ${x.back} · ${fmtDur(tripMin(x))}` : '', cls: 'b4' });
   for (const pr of st.prayers) ev.push({ t: pr.start, icon: 'user', title: pr.kind, sub: pr.end ? `עד ${pr.end} · ${fmtDur(spanMin(pr.start, pr.end))}` : 'רצה עכשיו', cls: 'b1' });
+  for (const m of st.cash.gifts) if (m.time) ev.push({ t: m.time, icon: 'heart', title: `צדקה ${money(num(m.amount))}${m.note ? ' · ' + m.note : ''}`, cls: 'b6' });
   if (st.wd && st.wd.end) ev.push({ t: st.wd.end, icon: 'check', title: 'סיימתי את היום', cls: 'b5' });
   ev.sort((a, b) => hm2min(a.t) - hm2min(b.t));
   const big = (a, label, done, kind) => `<button class="btn ${done ? '' : 'primary'}" data-dl="${a}"${kind ? ` data-kind="${kind}"` : ''} style="min-height:56px">${ic('clock', 'sm')}${label}${done ? ` · ${done}` : ''}</button>`;
@@ -90,12 +112,36 @@ routes.day = (_, p) => {
       ${open ? big('pend', 'סיימתי ' + open.kind, '') : `<button class="btn" data-dl="pstart" style="min-height:56px">${ic('clock', 'sm')}התחלתי תפילה</button>`}
       ${big('end', 'סיימתי את היום', st.end)}</div>
       <p class="small muted" style="margin:10px 4px 0">לחיצה חוזרת על כפתור מעדכנת לשעה הנוכחית. לתיקון שעה לפי מה שקרה בפועל לחץ "עריכה". "הגעתי ללקוח" ו"יצאתי לקניות" נמצאים במסך הראשי, והסוכן ✨ מבין גם אותם בהקלטה.</p></div>` : ''}
-    <div class="tiles three">${kpiTile('זמן עבודה', st.total ? fmtDur(st.total) : '—')}${kpiTile('מזה תפילה', st.prayerMin ? fmtDur(st.prayerMin) : '—')}${kpiTile('נטו בלי תפילה', st.total ? fmtDur(st.net) : '—', 'good')}</div>
-    <div class="tiles three" style="margin-top:8px">${kpiTile('אצל לקוחות', st.work ? fmtDur(st.work) : '—')}${kpiTile('בדרך / קניות', st.travel ? fmtDur(st.travel) : '—')}${kpiTile('ער מהקימה', st.awake ? fmtDur(st.awake) : '—')}</div>
+    <div class="tiles three">${kpiTile('זמן עבודה', st.total ? fmtDur(st.total) : '—')}${kpiTile('מזה תפילה', st.prayerIn ? fmtDur(st.prayerIn) : '—', '', st.prayerMin > st.prayerIn ? `עוד ${fmtDur(st.prayerMin - st.prayerIn)} לפני העבודה` : '')}${kpiTile('נטו בלי תפילה', st.total ? fmtDur(st.net) : '—', 'good')}</div>
+    <div class="tiles three" style="margin-top:8px">${kpiTile('אצל לקוחות', st.work ? fmtDur(st.work) : '—')}${kpiTile('בחנויות', st.travel ? fmtDur(st.travel) : '—')}${kpiTile('בדרכים', st.road ? fmtDur(st.road) : '—', '', 'נסיעות והמתנות')}</div>
+    ${moneyCard(st)}
+    ${weekCard(date)}
     ${ev.length ? `<div class="card flush"><div class="card-title"><span>מה היה היום</span></div><ul class="list">${ev.map(x => `<li><${x.href ? `a class="row" href="${x.href}"` : 'div class="row"'}><span class="qi ${x.cls}" style="width:38px;height:38px">${ic(x.icon)}</span><div class="main"><div class="t"><span class="nm">${esc(x.title)}</span></div>${x.sub ? `<div class="d">${esc(x.sub)}</div>` : ''}</div><div class="end"><div class="a num">${x.t}</div></div></${x.href ? 'a' : 'div'}></li>`).join('')}</ul></div>`
       : emptyState('clock', 'עוד אין רישומים ליום הזה', isToday ? 'לחץ "קמתי" כדי להתחיל.' : '')}`);
   $('#dedit').onclick = () => dayEditSheet(date);
 };
+
+function moneyCard(st) {
+  const c = st.cash;
+  if (!c.revenue && !c.purchases && !c.donations && !c.otherBizOut && !c.collected) return '';
+  const row = (l, v, cls = '') => v ? `<tr${cls ? ` class="${cls}"` : ''}><td>${l}</td><td class="num">${money(v)}</td></tr>` : '';
+  const giftsTxt = c.gifts.map(m => money(num(m.amount)) + (m.note ? ' ל' + esc(m.note.replace(/^ל/, '')) : '')).join(', ');
+  return `<div class="card"><div class="card-title"><span>כסף היום</span></div><table class="ptable">
+    ${row('גביתי מלקוחות (מחיר העבודות)', c.revenue)}${row('חלקים והוצאות לעבודות', c.parts)}
+    <tr class="total"><td>נשאר נטו מהעבודות</td><td class="num">${money(c.profit)}</td></tr>
+    ${row('התקבל בפועל היום', c.collected, 'sub')}${row('קניות בחנויות', c.purchases, 'sub')}${row('הוצאות עסק אחרות', c.otherBizOut, 'sub')}
+    ${c.donations ? `<tr class="sub"><td>צדקה${giftsTxt ? ' · ' + giftsTxt : ''}</td><td class="num">${money(c.donations)}</td></tr>` : ''}</table></div>`;
+}
+
+function weekCard(date) {
+  const w = weekSummary(date);
+  if (!w.work_total_min && !w.charged) return '';
+  return `<div class="card"><div class="card-title"><span>השבוע (${fmtDM(w.from)}–${fmtDM(w.to)})</span><a class="small" href="#hours?u=week">שעות ${ic('left', 'sm')}</a></div>
+    <div class="tiles three">${kpiTile('שעות עבודה', fmtDur(w.work_total_min), '', w.work_days === 1 ? 'יום אחד' : `${w.work_days} ימים`)}${kpiTile('נטו מעבודות', money(w.net_from_jobs), 'good')}${kpiTile('בדרכים', w.on_the_road_min ? fmtDur(w.on_the_road_min) : '—')}</div>
+    <div class="small muted" style="margin-top:8px">אצל לקוחות ${fmtDur(w.at_clients_min)} · בחנויות ${fmtDur(w.in_stores_min)}${w.donations ? ` · צדקה ${money(w.donations)}` : ''}</div>
+    ${w.by_day.length > 1 ? `<table class="ptable" style="margin-top:6px">${w.by_day.map(d => `<tr data-go="#day?d=${d.date}" style="cursor:pointer"><td>${DAYS_S[dow(d.date)]} ${fmtDM(d.date)}</td><td class="num">${d.total_min ? fmtDur(d.total_min) : '—'}</td><td class="num">${d.net_from_jobs ? money(d.net_from_jobs) : '—'}</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+document.addEventListener('click', e => { const r = e.target.closest('[data-go]'); if (r) go(r.dataset.go); });
 
 function dayEditSheet(date) {
   const ex = S.workdays.find(w => w.date === date);

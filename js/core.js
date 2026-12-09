@@ -437,7 +437,24 @@ function dayStats(date) {
   const awakeEnd = (wd && wd.end) || (isToday ? nowHM() : '');
   const awake = wd && wd.wake && awakeEnd ? spanMin(wd.wake, awakeEnd) : 0;
   const total = Math.max(shift, work + travel);
-  return { date, jobs, trips, wd, work, travel, shift, total, profit, wake: (wd && wd.wake) || '', prayers, prayerMin, awake, net: Math.max(0, total - prayerMin), off: !!(wd && wd.off),
+  // תפילה שנפלה בתוך שעות העבודה (תפילה לפני שיצאתי לעבודה לא מורידה מזמן העבודה)
+  const s0 = wd && wd.start ? hm2min(wd.start) : starts.length ? Math.min(...starts) : null;
+  const e0 = wd && wd.end ? hm2min(wd.end) : ends.length ? Math.max(...ends) : isToday ? hm2min(nowHM()) : null;
+  const prayerIn = s0 === null || e0 === null || e0 <= s0 ? prayerMin : sum(prayers, p => {
+    if (!p.start) return 0;
+    const a = hm2min(p.start), b = p.end ? hm2min(p.end) : isToday ? hm2min(nowHM()) : a;
+    return Math.max(0, Math.min(b, e0) - Math.max(a, s0));
+  });
+  // בדרכים = זמן העבודה שלא היה אצל לקוח, לא בקניות ולא בתפילה (נסיעות ללקוחות, המתנות…)
+  const road = Math.max(0, total - work - travel - prayerIn);
+  // כסף של היום
+  const closedJ = jobs.filter(j => j.status === 'closed');
+  const collected = sum(S.jobs, j => sum((j.payments || []).filter(p => (p.date || j.date) === date), p => num(p.amount)));
+  const gifts = S.money.filter(m => m.date === date && m.ledger === 'personal' && m.kind === 'out' && /צדקה|מעשר/.test(m.category || ''));
+  const bizOut = S.money.filter(m => m.date === date && m.ledger === 'biz' && m.kind === 'out');
+  const cash = { revenue: sum(closedJ, j => num(j.price)), parts: sum(closedJ, j => num(j.materials) + num(j.extra)), profit, collected,
+    purchases: sum(trips, p => num(p.amount)), otherBizOut: sum(bizOut, m => num(m.amount)), donations: sum(gifts, m => num(m.amount)), gifts };
+  return { date, jobs, trips, wd, work, travel, road, shift, total, profit, cash, wake: (wd && wd.wake) || '', prayers, prayerMin, prayerIn, awake, net: Math.max(0, total - prayerIn), off: !!(wd && wd.off),
     start: starts.length ? min2hm(Math.min(...starts)) : '', end: ends.length ? min2hm(Math.max(...ends)) : '' };
 }
 

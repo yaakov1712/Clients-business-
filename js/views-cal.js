@@ -410,7 +410,7 @@ routes.hours = (_, p) => {
   const agg = g => {
     const worked = g.days.filter(x => x.total > 0);
     const total = sum(worked, x => x.total), profit = sum(worked, x => x.profit);
-    return { worked: worked.length, work: sum(g.days, x => x.work), travel: sum(g.days, x => x.travel), total, profit, perHour: total ? profit / (total / 60) : 0, off: g.days.filter(x => x.off).length };
+    return { worked: worked.length, work: sum(g.days, x => x.work), travel: sum(g.days, x => x.travel), road: sum(g.days, x => x.road), total, profit, perHour: total ? profit / (total / 60) : 0, off: g.days.filter(x => x.off).length };
   };
   const link = (u, c) => `#hours?u=${u}&cal=${c}`;
   const chartItems = list.slice(0, 8).reverse().map(g => ({ key: g.key, label: g.label, short: unit === 'day' ? fmtDM(g.days[0].date) : unit === 'week' ? (heb ? hebDM(g.key) : fmtDM(g.key)) : g.label.split(' ')[0].slice(0, 5), value: agg(g).total / 60 }));
@@ -418,9 +418,9 @@ routes.hours = (_, p) => {
     const a = agg(g);
     return `<div class="card"><div class="card-title"><span>${esc(g.label)}</span><span class="small muted">${esc(g.sub)}</span></div>
       <div class="tiles three" style="margin-bottom:8px">${kpiTile('סה״כ שעות', fmtDur(a.total))}${kpiTile('ימי עבודה', a.worked, '', a.off ? `${a.off} ימי חופש` : '')}${kpiTile('רווח לשעה', a.perHour ? money(a.perHour) : '—', a.perHour ? 'good' : '')}</div>
-      <div class="small muted">אצל לקוחות ${fmtDur(a.work)} · בנסיעות לחנויות ${fmtDur(a.travel)}</div>
-      <details><summary class="link-btn">פירוט ימים</summary><table class="ptable"><tr style="color:var(--ink-3);font-size:.78rem"><td>יום</td><td>שעות</td><td>עבודה</td><td>בדרך</td><td style="text-align:left">₪/שעה</td></tr>
-      ${g.days.map(x => `<tr data-wd="${x.date}" style="cursor:pointer"><td>${DAYS_S[dow(x.date)]} ${fmtDM(x.date)}${x.off ? ' ' + pill('חופש', 'gray') : ''}</td><td class="num">${x.start && x.end ? x.start + '–' + x.end : x.total ? fmtDur(x.total) : '—'}</td><td class="num">${x.work ? fmtDur(x.work) : '—'}</td><td class="num">${x.travel ? fmtDur(x.travel) : '—'}</td><td class="num">${x.total && x.profit ? money(x.profit / (x.total / 60)) : '—'}</td></tr>`).join('')}</table></details></div>`;
+      <div class="small muted">אצל לקוחות ${fmtDur(a.work)} · בחנויות ${fmtDur(a.travel)} · בדרכים ${fmtDur(a.road)}</div>
+      <details><summary class="link-btn">פירוט ימים</summary><table class="ptable"><tr style="color:var(--ink-3);font-size:.78rem"><td>יום</td><td>שעות</td><td>לקוחות</td><td>חנויות</td><td>דרכים</td><td style="text-align:left">₪/שעה</td></tr>
+      ${g.days.map(x => `<tr data-wd="${x.date}" style="cursor:pointer"><td>${DAYS_S[dow(x.date)]} ${fmtDM(x.date)}${x.off ? ' ' + pill('חופש', 'gray') : ''}</td><td class="num">${x.start && x.end ? x.start + '–' + x.end : x.total ? fmtDur(x.total) : '—'}</td><td class="num">${x.work ? fmtDur(x.work) : '—'}</td><td class="num">${x.travel ? fmtDur(x.travel) : '—'}</td><td class="num">${x.road ? fmtDur(x.road) : '—'}</td><td class="num">${x.total && x.profit ? money(x.profit / (x.total / 60)) : '—'}</td></tr>`).join('')}</table></details></div>`;
   }).join('');
   const el = app(`
     <div class="topnav">${backBtn('#more', 'עוד')}<div class="title">שעות עבודה</div><button class="link-btn" id="addday">${ic('plus', 'sm')}יום</button></div>

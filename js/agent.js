@@ -223,6 +223,14 @@ async function toolTimer(a) {
   return { error: 'פעולה לא מוכרת' };
 }
 
+async function toolDonation(a) {
+  return toolMoney({ ledger: 'personal', kind: 'out', amount: a.amount, category: 'צדקה / מעשר', date: a.date, time: a.time, note: a.to || a.note || '' });
+}
+function toolSummary(a) {
+  if (a.period === 'week') return weekSummary(okDate(a.date));
+  return daySummary(okDate(a.date));
+}
+
 async function toolDayLog(a) { return dayLog(a.action, { date: a.date, time: a.time, kind: a.kind, start: a.start, end: a.end, minutes: a.minutes }, aSave); }
 async function toolWorkday(a) {
   const date = okDate(a.date);
@@ -240,10 +248,10 @@ async function toolWorkday(a) {
 }
 
 async function toolPurchase(a) {
-  const p = { id: uid(), date: okDate(a.date), store: a.store || '', amount: num(a.amount), method: a.method || '', leave: hhmm(a.leave), back: hhmm(a.back), minutes: 0, note: a.notes || '' };
+  const p = { id: uid(), date: okDate(a.date), store: a.store || '', amount: num(a.amount), method: a.method || '', leave: hhmm(a.leave), back: hhmm(a.back), minutes: 0, note: [a.items, a.notes].filter(Boolean).join(' · ') };
   if (!(p.leave && p.back)) p.minutes = Math.round(num(a.minutes));
   await aSave('purchases', p);
-  return { ok: true, purchase_id: p.id, store: p.store, amount: p.amount, method: p.method, minutes: tripMin(p) };
+  return { ok: true, purchase_id: p.id, date: p.date, store: p.store, amount: p.amount, items: p.note || undefined, method: p.method, minutes: tripMin(p) };
 }
 
 async function toolMoney(a) {
@@ -251,6 +259,7 @@ async function toolMoney(a) {
   const st = S.settings, cats = ledger === 'biz' ? (kind === 'in' ? st.bizInCats : st.bizOutCats) : (kind === 'in' ? st.personalInCats : st.personalOutCats);
   const cat = cats.find(c => c === a.category) || cats.find(c => a.category && (c.includes(a.category) || a.category.includes(c))) || cats[cats.length - 1];
   const m = { id: uid(), ledger, kind, date: okDate(a.date), amount: num(a.amount), category: cat, note: a.note || (cat !== a.category ? a.category || '' : ''), account: ledger === 'biz' ? (a.account === 'cash' ? 'cash' : 'bank') : '' };
+  if (hhmm(a.time)) m.time = hhmm(a.time);
   if (m.amount <= 0) return { error: 'סכום לא תקין' };
   await aSave('money', m);
   return { ok: true, ledger, kind, amount: m.amount, category: m.category, account: m.account || undefined, date: m.date };
@@ -272,8 +281,10 @@ function periodReport(a) {
   return {
     from, to, inquiries: sm.leads, closed_jobs: sm.closed, revenue: sm.revenue, materials_and_extra: sm.materials, gross_profit: sm.profit, unpaid_balance: sm.due,
     new_clients_jobs: closed.filter(j => ct.get(j.id) === 'new').length, returning_clients_jobs: closed.filter(j => ct.get(j.id) === 'returning').length, jobs_by_source: bySrc,
-    hours: { total_min: sum(worked, x => x.total), at_clients_min: sum(ds, x => x.work), shopping_travel_min: sum(ds, x => x.travel), work_days: worked.length, profit_per_hour: worked.length && sum(worked, x => x.total) ? Math.round(sm.profit / (sum(worked, x => x.total) / 60)) : 0 },
-    purchases: { total: sum(pur, p => num(p.amount)), count: pur.length, by_store: byStore },
+    hours: { total_min: sum(worked, x => x.total), at_clients_min: sum(ds, x => x.work), in_stores_min: sum(ds, x => x.travel), on_the_road_min: sum(ds, x => x.road), prayer_during_work_min: sum(ds, x => x.prayerIn), work_days: worked.length, profit_per_hour: worked.length && sum(worked, x => x.total) ? Math.round(sm.profit / (sum(worked, x => x.total) / 60)) : 0 },
+    purchases: { total: sum(pur, p => num(p.amount)), count: pur.length, by_store: byStore, list: pur.slice(-40).map(p => strip({ date: p.date, store: p.store, amount: num(p.amount), items: p.note })) },
+    donations: sum(ds, x => x.cash.donations),
+    by_day: [...ds].sort((x, y) => x.date.localeCompare(y.date)).filter(x => x.total || x.profit).slice(-31).map(x => strip({ date: x.date, from: x.start, to: x.end, total_min: x.total, clients_min: x.work, stores_min: x.travel, road_min: x.road, net_from_jobs: x.profit })),
     business_cashflow: { in: sum(be.filter(e => e.kind === 'in'), e => e.amount), out: sum(be.filter(e => e.kind === 'out'), e => e.amount) },
   };
 }
@@ -321,7 +332,9 @@ const AG_TOOLS = [
   { name: 'timer', description: 'טיימר: start_job (הגעתי ללקוח), start_trip (יצאתי לקניות), finish (סיימתי אצל הלקוח / חזרתי מהקניות – שומר עבודה או קנייה עם השעות), cancel, status. at = שעה HH:MM אם המשתמש אמר שהתחיל/סיים בשעה אחרת מעכשיו. בסיום עבודה אפשר להעביר את כל שדות save_job (price, materials, paid…). בסיום קניות: store, amount, method.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start_job', 'start_trip', 'finish', 'cancel', 'status'] }, at: { type: 'string' }, start: { type: 'string', description: 'HH:MM – רק ב-finish בלי טיימר: מתי הגעתי ללקוח' }, what: { type: 'string', enum: ['job', 'trip'], description: 'ב-finish: מה מסיימים, אם יש עמימות' }, client_name: { type: 'string' }, store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, price: { type: 'number' }, materials: { type: 'number' }, description: { type: 'string' }, paid: { type: 'string', enum: ['full', 'partial', 'none'] }, paid_amount: { type: 'number' }, pay_method: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, source_text: { type: 'string' }, notes: { type: 'string' } }, required: ['action'] }, run: toolTimer },
   { name: 'day_log', description: 'סדר יום ותפילות: wake (קמתי), leave (יצאתי לעבודה), end (סיימתי את היום), pstart (התחלתי תפילה – kind: שחרית/מנחה/ערבית), pend (סיימתי תפילה), padd (תפילה שכבר הייתה: kind + start/end או minutes), get (סיכום היום: זמן עבודה, אצל לקוחות, תפילה, נטו). time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['wake', 'leave', 'end', 'pstart', 'pend', 'padd', 'get'] }, kind: { type: 'string', enum: ['שחרית', 'מנחה', 'ערבית'] }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, minutes: { type: 'number' }, date: { type: 'string' } }, required: ['action'] }, run: toolDayLog },
   { name: 'workday', description: 'שעות יום העבודה: start (התחלתי/יצאתי לעבודה), end (סיימתי את היום), off (יום חופש), set, get. time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'end', 'off', 'set', 'get'] }, date: { type: 'string' }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, note: { type: 'string' }, off: { type: 'boolean' } }, required: ['action'] }, run: toolWorkday },
-  { name: 'add_purchase', description: 'רישום קנייה בחנות (חומרים) – חנות, סכום, איך שולם, ושעות יציאה/חזרה או דקות.', input_schema: { type: 'object', properties: { store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, date: { type: 'string' }, leave: { type: 'string' }, back: { type: 'string' }, minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['amount'] }, run: toolPurchase },
+  { name: 'add_purchase', description: 'רישום קנייה בחנות (חומרים) שכבר הייתה – חנות, מה קניתי (items), סכום, איך שולם, ושעות יציאה/חזרה (leave/back) או דקות.', input_schema: { type: 'object', properties: { store: { type: 'string' }, items: { type: 'string', description: 'מה קניתי' }, amount: { type: 'number' }, method: { type: 'string' }, date: { type: 'string' }, leave: { type: 'string' }, back: { type: 'string' }, minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['amount'] }, run: toolPurchase },
+  { name: 'add_donation', description: 'צדקה / תרומה / מעשר: כמה, למי (to), ומתי (time HH:MM, date).', input_schema: { type: 'object', properties: { amount: { type: 'number' }, to: { type: 'string', description: 'למי / לאיזה מוסד' }, time: { type: 'string' }, date: { type: 'string' } }, required: ['amount'] }, run: toolDonation },
+  { name: 'summary', description: 'סיכום מלא של יום (period=day) או שבוע ראשון–שבת (period=week): שעות עבודה, אצל לקוחות, בחנויות, בדרכים, תפילה, כל הלקוחות והחנויות, וכסף: גבייה, חלקים, נטו, קניות, צדקה. date = יום כלשהו בתקופה.', input_schema: { type: 'object', properties: { period: { type: 'string', enum: ['day', 'week'] }, date: { type: 'string' } } }, run: toolSummary },
   { name: 'add_money', description: 'תנועה בתזרים: הוצאה/הכנסה עסקית או אישית (דלק, ביטוח, מעשר, שכר דירה…). ledger biz/personal, kind in/out, account cash/bank (עסקי בלבד).', input_schema: { type: 'object', properties: { ledger: { type: 'string', enum: ['biz', 'personal'] }, kind: { type: 'string', enum: ['in', 'out'] }, amount: { type: 'number' }, category: { type: 'string' }, account: { type: 'string', enum: ['cash', 'bank'] }, date: { type: 'string' }, note: { type: 'string' } }, required: ['ledger', 'kind', 'amount'] }, run: toolMoney },
   { name: 'report', description: 'חישוב סיכומים לטווח תאריכים: פניות, עבודות, הכנסות, חומרים, רווח, חובות, לקוחות חדשים/חוזרים, מקורות הגעה, שעות, קניות לפי חנות, תזרים. ברירת מחדל: החודש הנוכחי.', input_schema: { type: 'object', properties: { date_from: { type: 'string' }, date_to: { type: 'string' } } }, run: periodReport },
   { name: 'calc', description: 'מחשבון מדויק לחשבונות (+ - * / סוגריים). השתמש בו לכל חישוב שאינו טריוויאלי.', input_schema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] }, run: toolCalc },
@@ -329,8 +342,8 @@ const AG_TOOLS = [
   { name: 'undo_last', description: 'ביטול כל מה שהסוכן שינה בבקשה הקודמת (אם המשתמש אומר "בטל" / "טעיתי").', input_schema: { type: 'object', properties: {} }, run: agUndo },
   { name: 'open_screen', description: 'מעבר למסך באפליקציה: #home #cal?v=day&d=YYYY-MM-DD #jobs #clients #debts #reports #materials #cash/biz #hours #day #fill', input_schema: { type: 'object', properties: { hash: { type: 'string' } }, required: ['hash'] }, run: toolOpen },
 ];
-const TOOL_LABEL = { find_clients: 'מחפש לקוחות', save_client: 'לקוח', save_job: 'עבודה', add_payment: 'תשלום', find_jobs: 'מחפש עבודות', save_event: 'יומן', find_events: 'בודק יומן', timer: 'טיימר', workday: 'שעות היום', day_log: 'סדר יום', add_purchase: 'קנייה', add_money: 'תזרים', report: 'מחשב סיכום', calc: 'מחשבון', delete_item: 'מחיקה', undo_last: 'ביטול', open_screen: 'פותח מסך' };
-const READ_ONLY = new Set(['day_summary', 'find_clients', 'find_jobs', 'find_events', 'report', 'calc', 'open_screen']);
+const TOOL_LABEL = { find_clients: 'מחפש לקוחות', save_client: 'לקוח', save_job: 'עבודה', add_payment: 'תשלום', find_jobs: 'מחפש עבודות', save_event: 'יומן', find_events: 'בודק יומן', timer: 'טיימר', workday: 'שעות היום', day_log: 'סדר יום', add_purchase: 'קנייה', add_donation: 'צדקה', summary: 'מחשב סיכום', add_money: 'תזרים', report: 'מחשב סיכום', calc: 'מחשבון', delete_item: 'מחיקה', undo_last: 'ביטול', open_screen: 'פותח מסך' };
+const READ_ONLY = new Set(['summary', 'find_clients', 'find_jobs', 'find_events', 'report', 'calc', 'open_screen']);
 
 function agSystem() {
   const t = today(), now = new Date();
@@ -339,7 +352,7 @@ function agSystem() {
   const st = dayStats(t);
   return `אתה "הסוכן" – עוזר אישי וסוכן מקצועי ועצמאי בתוך אפליקציית ניהול העסק של הנדימן (עבודות, לקוחות, יומן, קניות חומרים, שעות עבודה, תזרים). המשתמש הוא בעל העסק, מדבר בעברית (לפעמים מוקלט, עם שגיאות תמלול). אתה מבצע פעולות באפליקציה דרך הכלים, לא רק מייעץ.
 
-עכשיו: ${DAYS[now.getDay()]} ${t} שעה ${nowHM()}. ימים קרובים: ${days}.
+עכשיו: ${DAYS[now.getDay()]} ${t} שעה ${nowHM()}. אתמול: ${addDays(t, -1)}. השבוע התחיל ביום ראשון ${weekStart(t)}. ימים קרובים: ${days}.
 טיימר: ${tm ? `רץ – ${tm.kind === 'job' ? 'אצל לקוח' : 'נסיעה לקניות'}${tm.clientName ? ' (' + tm.clientName + ')' : ''}${tm.store ? ' (' + tm.store + ')' : ''} מ-${new Date(tm.start).toTimeString().slice(0, 5)}` : 'לא רץ'}.
 היום: ${st.start ? 'התחיל ' + st.start : 'עוד לא נרשמה התחלת יום'}${st.end ? ', סיים ' + st.end : ''}; ${st.jobs.length} עבודות.
 מקורות הגעה: ${S.settings.sources.join(', ')}. אמצעי תשלום: ${S.settings.methods.join(', ')}. עיר: ${S.settings.city}.
@@ -357,6 +370,9 @@ ${S.clients.length} לקוחות, ${S.jobs.length} עבודות באפליקצי
 - להזזת פגישה: find_events ואז save_event עם event_id. אם יש clashes_with – ציין זאת.
 - חשבונות: קח נתונים מ-report / find_jobs, וחשב בעזרת calc. אל תמציא מספרים שאין לך.
 - מחיקה רק כשהמשתמש מבקש במפורש. "בטל" / "טעיתי" → undo_last.
+- דיווח ארוך על יום שלם (בדרך כלל מוקלט): "קמתי ב-7:15, יצאתי לתפילה ב-8, חזרתי ב-10, תרמתי 20 שקל לצדקה לX, יצאתי לעבודה, אחרי 10 דקות הייתי אצל הלקוח, הייתי שעה, גביתי…, החלקים עלו…, נסעתי לאקה, קניתי…". עבור על הסיפור לפי הסדר ורשום כל אירוע עם השעה שלו (שעות שלא נאמרו – חשב מהקודמת: "אחרי 10 דקות", "הייתי שעה"). אירועים שכבר הסתיימו נרשמים ישירות ולא בטיימר: קימה/יציאה לעבודה/סיום → day_log עם time; תפילה שהייתה → day_log padd (בבוקר = שחרית); ביקור אצל לקוח → save_job עם start, end, description, price (כמה גבה), materials (כמה עלו החלקים), paid ו-pay_method אם נאמר; קנייה → add_purchase עם store, items, amount, leave/back; צדקה → add_donation. זמן נסיעה ללקוח לא צריך לרשום – האפליקציה מחשבת "בדרכים" לבד מהפערים. רק אם המשתמש אומר שהוא נמצא עכשיו אצל לקוח או בקניות – הפעל טיימר. אם לא נאמר שם הלקוח – שאל בסוף (אחרי שרשמת את כל השאר), או רשום "לקוח" ושאל. לפני שאתה רושם עבודה ללקוח שכבר נרשמה לו עבודה באותו יום – find_jobs ועדכן אותה (job_id) במקום לכפול. בסוף: summary (day) ותן סיכום קצר: שעות עבודה, אצל לקוחות / בחנויות / בדרכים, גבייה, חלקים, נטו, ומה חסר.
+- "כמה נשאר לי נטו / כמה עבדתי היום / השבוע / כמה זמן בדרכים / בחנויות" → summary (day או week). לחודש או טווח אחר → report (יש בו by_day ופירוט קניות). נטו = הגבייה פחות החלקים. קניות בחנויות מוצגות בנפרד (הן בדרך כלל אותם חלקים), אל תחסיר אותן פעמיים.
+- צדקה / תרומה / מעשר → add_donation (סכום, למי, שעה). הוצאה אישית אחרת → add_money personal.
 - תשובה קצרה בעברית (עד 3-4 שורות), עם הפרטים החשובים: מה נשמר, סכומים, שעות, ומה עוד חסר. בלי מבוא ובלי "בשמחה".`;
 }
 
@@ -366,7 +382,7 @@ async function callClaude(messages) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': st.aiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: st.aiModel || 'claude-sonnet-5-5', max_tokens: 1500, system: agSystem(), tools: AG_TOOLS.map(({ run, ...t }) => t), messages }),
+    body: JSON.stringify({ model: st.aiModel || 'claude-sonnet-5-5', max_tokens: 4096, system: agSystem(), tools: AG_TOOLS.map(({ run, ...t }) => t), messages }),
   });
   if (!r.ok) {
     let msg = ''; try { msg = (await r.json()).error.message; } catch (_) { /* ignore */ }
@@ -395,7 +411,7 @@ async function agentTurn(text) {
   trimHistory();
   const start = AG.msgs.length;
   try {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 30; i++) {
       const res = await callClaude(AG.msgs);
       AG.msgs.push({ role: 'assistant', content: res.content });
       const uses = res.content.filter(b => b.type === 'tool_use');
@@ -429,7 +445,8 @@ function agActLabel(u, out) {
   if (n === 'timer') return a.action === 'finish' ? (out.saved ? `נשמרה ${out.saved}` : `נשמרה עבודה · ${out.client || ''}`) + (out.timer_minutes ? ' · ' + fmtDur(out.timer_minutes) : out.minutes ? ' · ' + fmtDur(out.minutes) : '') : a.action === 'cancel' ? 'הטיימר בוטל' : `טיימר התחיל · ${out.started || ''}${out.at ? ' ' + out.at : ''}`;
   if (n === 'day_log') return ({ wake: 'קמתי', leave: 'יצאתי לעבודה', end: 'סיימתי יום', pstart: 'התחילה ' + (a.kind || 'תפילה'), pend: 'תפילה הסתיימה', padd: 'תפילה נרשמה', get: 'סדר יום' })[a.action] + (a.time ? ' · ' + a.time : '');
   if (n === 'workday') return `שעות היום · ${out.start || '—'}${out.end ? '–' + out.end : ''}${out.off ? ' · חופש' : ''}`;
-  if (n === 'add_purchase') return `קנייה · ${out.store || ''} · ${money(out.amount)}`;
+  if (n === 'add_purchase') return `קנייה · ${out.store || ''} · ${money(out.amount)}${out.items ? ' · ' + out.items : ''}`;
+  if (n === 'add_donation') return `צדקה · ${money(out.amount)}${a.to ? ' · ' + a.to : ''}`;
   if (n === 'add_money') return `${out.kind === 'in' ? 'הכנסה' : 'הוצאה'} · ${out.category} · ${money(out.amount)}`;
   if (n === 'delete_item') return out.deleted ? 'נמחק: ' + out.deleted : 'לא נמחק';
   if (n === 'undo_last') return `בוטלו ${out.undone || 0} שינויים`;
@@ -495,7 +512,7 @@ const agFmt = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, 
 function agPush(kind, text) { AG.ui.push({ kind, text }); agPaint(); }
 function agPaint() {
   const box = $('#ag-msgs'); if (!box) return;
-  box.innerHTML = (AG.ui.length ? AG.ui : [{ kind: 'bot', text: 'היי! כתוב או הקלט מה לעשות, ואני אבצע באפליקציה.\nלמשל: "הגעתי לכהן", "סיימתי קניות באקה, שילמתי 230 בביט", "קבע לי מחר ב-10 תיקון ברז אצל לוי".' }])
+  box.innerHTML = (AG.ui.length ? AG.ui : [{ kind: 'bot', text: 'היי! כתוב או הקלט מה לעשות, ואני אבצע באפליקציה.\nלמשל: "הגעתי לכהן", "סיימתי קניות באקה, שילמתי 230 בביט", "קבע לי מחר ב-10 תיקון ברז אצל לוי".\nאפשר גם להקליט את כל היום בהודעה אחת: "קמתי ב-7:15, יצאתי לתפילה ב-8, חזרתי ב-10, תרמתי 20 שקל לצדקה… אחרי 10 דקות הייתי אצל לוי, הייתי שעה, גביתי 450, החלקים עלו 80" – ואני ארשום הכל ואעשה חשבון.' }])
     .map(m => m.kind === 'act' ? `<div class="ag-act">${ic('check', 'sm')}${esc(m.text)}</div>` : `<div class="ag-m ${m.kind}">${agFmt(m.text)}</div>`).join('') + (AG.busy ? '<div class="ag-m bot ag-typing"><i></i><i></i><i></i></div>' : '');
   box.scrollTop = box.scrollHeight;
 }
@@ -504,15 +521,28 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function agMic(on) {
   const b = $('#ag-mic'); if (!b) return;
   if (!SR) return toast('ההקלטה לא נתמכת כאן – השתמש במיקרופון שבמקלדת', 'alert');
-  if (AG.rec) { AG.rec.stop(); return; }
-  const rec = new SR(); AG.rec = rec;
-  rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false;
-  const input = $('#ag-in'); let finalTxt = '';
-  b.classList.add('rec');
-  rec.onresult = e => { let interim = ''; for (const r of e.results) { if (r.isFinal) finalTxt += r[0].transcript + ' '; else interim += r[0].transcript; } input.value = (finalTxt + interim).trim(); };
-  rec.onerror = e => { if (e.error === 'not-allowed') toast('צריך לאשר גישה למיקרופון', 'alert'); };
-  rec.onend = () => { AG.rec = null; b.classList.remove('rec'); if (input.value.trim() && finalTxt) agSend(); };
-  try { rec.start(); } catch (_) { AG.rec = null; b.classList.remove('rec'); }
+  // הקלטה ארוכה: ממשיכה גם אחרי הפסקות עד שלוחצים שוב על המיקרופון, ואז נשלחת
+  if (AG.rec) { AG.recOn = false; AG.rec.stop(); return; }
+  const input = $('#ag-in'), before = input.value.trim();
+  let done = '', quick = 0;   // טקסט סופי מהקטעים הקודמים (הדפדפן עוצר אחרי שקט, ואנחנו ממשיכים)
+  AG.recOn = true; b.classList.add('rec');
+  const startOne = () => {
+    const rec = new SR(); AG.rec = rec;
+    rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = true;
+    let fin = ''; const t0 = Date.now();
+    rec.onresult = e => { let interim = ''; fin = ''; for (const r of e.results) { if (r.isFinal) fin += r[0].transcript + ' '; else interim += r[0].transcript; } input.value = [before, done, fin + interim].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); };
+    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { AG.recOn = false; toast('צריך לאשר גישה למיקרופון', 'alert'); } };
+    rec.onend = () => {
+      done = [done, fin].filter(Boolean).join(' ').trim();
+      quick = Date.now() - t0 < 1500 && !fin ? quick + 1 : 0;   // הדפדפן נסגר מיד שוב ושוב – מפסיקים
+      if (quick >= 3) AG.recOn = false;
+      if (AG.recOn) { try { startOne(); return; } catch (_) { AG.recOn = false; } }
+      AG.rec = null; b.classList.remove('rec');
+      if (input.value.trim() && input.value.trim() !== before) agSend();
+    };
+    rec.start();
+  };
+  try { startOne(); toast('מקליט… לחץ שוב על המיקרופון כשסיימת', 'mic'); } catch (_) { AG.rec = null; AG.recOn = false; b.classList.remove('rec'); }
 }
 
 async function agSend() {
@@ -552,7 +582,7 @@ function agOpen() {
   d.innerHTML = `<div class="sheet ag"><div class="grab"></div>
     <div class="ag-head"><button class="link-btn" id="ag-set" aria-label="הגדרות">${ic('sliders', 'sm')}</button><h2>הסוכן שלי</h2><button class="link-btn" id="ag-x" aria-label="סגור">${ic('x', 'sm')}</button></div>
     <div id="ag-msgs" class="ag-msgs"></div>
-    <div class="ag-chips">${['התחלתי לעבודה', 'יצאתי לקניות', 'סיימתי קניות', 'הגעתי ללקוח', 'סיימתי אצל הלקוח', 'מה ביומן מחר?', 'מי חייב לי כסף?', 'סיכום החודש'].map(x => `<button type="button">${x}</button>`).join('')}</div>
+    <div class="ag-chips">${['התחלתי לעבודה', 'יצאתי לקניות', 'סיימתי קניות', 'הגעתי ללקוח', 'סיימתי אצל הלקוח', 'כמה נשאר לי נטו היום?', 'סיכום השבוע', 'מה ביומן מחר?', 'מי חייב לי כסף?', 'סיכום החודש'].map(x => `<button type="button">${x}</button>`).join('')}</div>
     <form id="ag-f" class="ag-bar"><button type="button" class="round ag-mic" id="ag-mic" aria-label="הקלטה">${ic('mic')}</button>
       <textarea id="ag-in" rows="1" placeholder="כתוב או הקלט…" enterkeyhint="send"></textarea>
       <button class="round brand" aria-label="שלח">${ic('send')}</button></form></div>`;
