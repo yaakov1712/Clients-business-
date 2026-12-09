@@ -199,6 +199,12 @@ async function toolTimer(a) {
     return { ok: true, started: kind === 'job' ? 'אצל לקוח' : 'נסיעה לקניות', at: a.at || nowHM(), replaced: t ? true : undefined };
   }
   if (a.action === 'finish') {
+    if ((a.client_name || a.client_id) && (!t || t.kind === 'trip') && a.what !== 'trip') {   // סיימתי אצל לקוח בלי שהופעל טיימר (או שרץ טיימר קניות)
+      const to = hhmm(a.at) || nowHM(), from = hhmm(a.start) || '';
+      const r = await upsertJob({ ...a, date: okDate(a.date), start: from, end: to, status: a.status || 'closed' });
+      if (r.ok) { r.finished_at = to; r.no_timer = true; if (from) r.timer_minutes = spanMin(from, to); else r.hint = 'אין שעת התחלה בעבודה – אפשר להשלים אותה בעבודה'; }
+      return r;
+    }
     if (!t) return { error: 'אין טיימר רץ' };
     const s = new Date(t.start), date = ymd(s), from = `${pad(s.getHours())}:${pad(s.getMinutes())}`, to = hhmm(a.at) || nowHM();
     const minutes = spanMin(from, to);
@@ -312,7 +318,7 @@ const AG_TOOLS = [
   { name: 'find_jobs', description: 'חיפוש עבודות לפי לקוח / תאריכים / סטטוס / רק לא שולמו.', input_schema: { type: 'object', properties: { client_name: { type: 'string' }, client_id: { type: 'string' }, date_from: { type: 'string' }, date_to: { type: 'string' }, status: { type: 'string', enum: ['closed', 'open', 'lost'] }, unpaid_only: { type: 'boolean' }, limit: { type: 'number' } } }, run: toolFindJobs },
   { name: 'save_event', description: 'יצירה, הזזה, עדכון או מחיקה של אירוע ביומן. להזזה: event_id + date/start/end חדשים. מחזיר clashes_with אם יש התנגשות.', input_schema: { type: 'object', properties: { event_id: { type: 'string' }, delete: { type: 'boolean' }, title: { type: 'string' }, date: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, duration_min: { type: 'number' }, all_day: { type: 'boolean' }, client_name: { type: 'string' }, address: { type: 'string' }, notes: { type: 'string' }, color: { type: 'string', enum: EV_COLORS.map(c => c[0]) } } }, run: toolEvent },
   { name: 'find_events', description: 'אירועים ביומן בטווח תאריכים (ברירת מחדל: השבועיים הקרובים).', input_schema: { type: 'object', properties: { date_from: { type: 'string' }, date_to: { type: 'string' } } }, run: toolFindEvents },
-  { name: 'timer', description: 'טיימר: start_job (הגעתי ללקוח), start_trip (יצאתי לקניות), finish (סיימתי אצל הלקוח / חזרתי מהקניות – שומר עבודה או קנייה עם השעות), cancel, status. at = שעה HH:MM אם המשתמש אמר שהתחיל/סיים בשעה אחרת מעכשיו. בסיום עבודה אפשר להעביר את כל שדות save_job (price, materials, paid…). בסיום קניות: store, amount, method.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start_job', 'start_trip', 'finish', 'cancel', 'status'] }, at: { type: 'string' }, client_name: { type: 'string' }, store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, price: { type: 'number' }, materials: { type: 'number' }, description: { type: 'string' }, paid: { type: 'string', enum: ['full', 'partial', 'none'] }, paid_amount: { type: 'number' }, pay_method: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, source_text: { type: 'string' }, notes: { type: 'string' } }, required: ['action'] }, run: toolTimer },
+  { name: 'timer', description: 'טיימר: start_job (הגעתי ללקוח), start_trip (יצאתי לקניות), finish (סיימתי אצל הלקוח / חזרתי מהקניות – שומר עבודה או קנייה עם השעות), cancel, status. at = שעה HH:MM אם המשתמש אמר שהתחיל/סיים בשעה אחרת מעכשיו. בסיום עבודה אפשר להעביר את כל שדות save_job (price, materials, paid…). בסיום קניות: store, amount, method.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start_job', 'start_trip', 'finish', 'cancel', 'status'] }, at: { type: 'string' }, start: { type: 'string', description: 'HH:MM – רק ב-finish בלי טיימר: מתי הגעתי ללקוח' }, what: { type: 'string', enum: ['job', 'trip'], description: 'ב-finish: מה מסיימים, אם יש עמימות' }, client_name: { type: 'string' }, store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, price: { type: 'number' }, materials: { type: 'number' }, description: { type: 'string' }, paid: { type: 'string', enum: ['full', 'partial', 'none'] }, paid_amount: { type: 'number' }, pay_method: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, source_text: { type: 'string' }, notes: { type: 'string' } }, required: ['action'] }, run: toolTimer },
   { name: 'day_log', description: 'סדר יום ותפילות: wake (קמתי), leave (יצאתי לעבודה), end (סיימתי את היום), pstart (התחלתי תפילה – kind: שחרית/מנחה/ערבית), pend (סיימתי תפילה), padd (תפילה שכבר הייתה: kind + start/end או minutes), get (סיכום היום: זמן עבודה, אצל לקוחות, תפילה, נטו). time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['wake', 'leave', 'end', 'pstart', 'pend', 'padd', 'get'] }, kind: { type: 'string', enum: ['שחרית', 'מנחה', 'ערבית'] }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, minutes: { type: 'number' }, date: { type: 'string' } }, required: ['action'] }, run: toolDayLog },
   { name: 'workday', description: 'שעות יום העבודה: start (התחלתי/יצאתי לעבודה), end (סיימתי את היום), off (יום חופש), set, get. time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'end', 'off', 'set', 'get'] }, date: { type: 'string' }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, note: { type: 'string' }, off: { type: 'boolean' } }, required: ['action'] }, run: toolWorkday },
   { name: 'add_purchase', description: 'רישום קנייה בחנות (חומרים) – חנות, סכום, איך שולם, ושעות יציאה/חזרה או דקות.', input_schema: { type: 'object', properties: { store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, date: { type: 'string' }, leave: { type: 'string' }, back: { type: 'string' }, minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['amount'] }, run: toolPurchase },
@@ -343,6 +349,7 @@ ${S.clients.length} לקוחות, ${S.jobs.length} עבודות באפליקצי
 - פעל מיד כשהבקשה ברורה. שאל שאלה אחת קצרה רק כשחסר דבר שאי אפשר להסיק (למשל מי הלקוח כשמסיימים עבודה בלי שם). אל תבקש אישור לפעולות רגילות.
 - "התחלתי לצאת לעבודה / יצאתי מהבית" → workday start. "סיימתי את היום" → workday end. "יצאתי לקניות" → timer start_trip. "סיימתי קניות / חזרתי" → timer finish (store, amount אם נאמרו). "אני בדרך ללקוח" אחרי קניות → סגור את טיימר הקניות (finish) ואמור כמה זמן נמשכו הקניות. "הגעתי ללקוח X" → timer start_job. "סיימתי אצל הלקוח / שמתי באוטו" → timer finish עם כל הפרטים (סכום, חומרים, תשלום). "כמה זמן הייתי אצל הלקוח" → timer finish/status או find_jobs ותענה במספרים.
 - סדר יום (כלי day_log): "קמתי" → wake. "יצאתי לעבודה" → leave (או workday start). "התחלתי מנחה/שחרית/ערבית / הולך להתפלל" → pstart. "סיימתי להתפלל" → pend. "התפללתי מנחה 15 דקות" → padd. "סיימתי את היום" → end. "כמה זמן עבדתי / כמה בתפילה / מה הנטו" → day_log get ותענה במספרים: זמן עבודה כולל, אצל לקוחות, תפילה, ונטו בלי תפילה.
+- משפט אחד יכול לכלול כמה פעולות ("סיימתי אצל משפחת כהן לפני 10 דקות, ועכשיו יוצא לקניות"): בצע את כולן לפי הסדר, כל אחת עם השעה שלה. חשב שעות יחסיות מהשעה שמופיעה למעלה ("לפני 10 דקות" = עכשיו פחות 10; "לפני חצי שעה"; "בשעה 9"). הסיום של הראשונה לפני ההתחלה של השנייה. סיום אצל לקוח שלא הופעל לו טיימר: timer finish עם client_name ו-at (ואם נאמר מתי הגיע – start). אם רץ טיימר אצל לקוח והמשתמש יוצא לקניות – קודם finish לעבודה (at = שעת היציאה) ורק אז start_trip. אם נאמר רק שעת התחלה/סיום בדיעבד, תשמור בכל זאת ותציין מה חסר (למשל סכום).
 - אם המשתמש אומר שהתחיל/סיים לפני X דקות או בשעה מסוימת – חשב את השעה והעבר ב-at/time/start/end (פורמט HH:MM).
 - תאריכים יחסיים (מחר, יום שלישי הבא) לפי הרשימה למעלה, בפורמט YYYY-MM-DD. כשאין שעת סיום לאירוע – שעה.
 - לקוח: save_job/save_event מזהים לקוח קיים לפי שם/טלפון ומסמנים לבד חדש/חוזר ומקור. העבר source_text כפי שהמשתמש אמר ("וואטסאפ", "המלצה מכהן", "מייל", "אחי"). אם מוחזר candidates – שאל מי מהם. בלקוח חוזר אל תשאל מאיפה הגיע.
@@ -430,10 +437,33 @@ function agActLabel(u, out) {
 }
 
 // ---------- מצב בלי מפתח / בלי קליטה: פקודות בסיסיות ----------
+function relAt(t) {   // "לפני 10 דקות" / "לפני חצי שעה" / "בשעה 9:30" -> HH:MM
+  const back = n => min2hm((((hm2min(nowHM()) - n) % 1440) + 1440) % 1440);
+  let m;
+  if ((m = /לפני\s+(\d+)\s*דק/.exec(t))) return back(+m[1]);
+  if (/לפני\s+חצי\s+שעה/.test(t)) return back(30);
+  if (/לפני\s+שעה\s+וחצי/.test(t)) return back(90);
+  if (/לפני\s+שעתיים/.test(t)) return back(120);
+  if ((m = /לפני\s+(\d+)\s*שעות/.exec(t))) return back(+m[1] * 60);
+  if (/לפני\s+שעה/.test(t)) return back(60);
+  if ((m = /(?:ב|בשעה\s|מ|עד\s)-?(\d{1,2})[:.](\d{2})/.exec(t))) return hhmm(m[1] + ':' + m[2]);
+  return '';
+}
+const cleanName = n => n.replace(/\s*(לפני|ב?שעה|עכשיו|ב-?\d|ו?יוצא|ו?הולך).*$/, '').trim();
+
 async function localAgent(text) {
+  const parts = text.replace(/\s+(ואז|ואחר כך|ועכשיו)\s+/g, ',').replace(/\s+ו(?=יוצא|יצאתי|הולך|הלכתי|בדרך)/g, ',').split(/[,.;]/).map(x => x.trim()).filter(Boolean);
+  const out = [];
+  for (const part of parts) {
+    const r = await localClause(part);
+    if (r === null) { if (parts.length === 1) return null; out.push(`לא הבנתי: "${part}"`); } else out.push(r);
+  }
+  return out.join('\n');
+}
+
+async function localClause(text) {
   const t = text.replace(/\s+/g, ' ').trim();
-  const tm = (/(?:ב|בשעה |מ)(\d{1,2})[:.](\d{2})/.exec(t) || []);
-  const at = tm[1] ? `${tm[1]}:${tm[2]}` : '';
+  const at = relAt(t);
   const act = async (name, input) => { const out = await runTool(name, input); if (!out.error && !READ_ONLY.has(name)) agPush('act', agActLabel({ name, input }, out)); return out; };
   AG.cur = [];
   try {
@@ -442,12 +472,18 @@ async function localAgent(text) {
     if (/^(קמתי|התעוררתי)|קמתי (ב|ל)/.test(t)) { const o = await act('day_log', { action: 'wake', time: at }); return `קמת ב-${o.wake}.`; }
     if (/(סיימתי|גמרתי).*(להתפלל|תפילה|מנחה|שחרית|ערבית|מעריב)/.test(t)) { const o = await act('day_log', { action: 'pend', time: at }); return o.error || `התפילה הסתיימה. סה״כ תפילה היום: ${fmtDur(o.prayer_min)}.`; }
     if (/(התחלתי|הולך|הלכתי|יוצא|יצאתי).*(להתפלל|תפילה|מנחה|שחרית|ערבית|מעריב)/.test(t)) { const o = await act('day_log', { action: 'pstart', kind: kindOf, time: at }); return o.error || `${kindOf} התחילה.`; }
+    if (/(סיימתי|גמרתי|חזרתי).*(קניות|חנות|מהחנות)|בדרך ל(לקוח|עבודה)/.test(t) && S.settings.timer && S.settings.timer.kind === 'trip') { const amt = /(\d+)\s*(₪|שקל|ש״ח)/.exec(t); const o = await act('timer', { action: 'finish', at, amount: amt ? +amt[1] : 0 }); return o.error ? o.error : `הקניות נמשכו ${fmtDur(o.minutes)}.${o.amount ? '' : ' לא נרשם סכום.'}`; }
+    const fin = !/קניות|חנות/.test(t) && /(?:סיימתי|גמרתי|יצאתי)\s+(?:את\s+)?(?:אצל|מ)\s*(.{2,30})/.exec(t);
+    if (fin) {
+      const name = cleanName(fin[1]);
+      const o = await act('timer', { action: 'finish', at, client_name: name });
+      return o.error ? o.error : `נשמר: אצל ${o.client || name} עד ${o.finished_at || at || nowHM()}${o.timer_minutes ? ' · ' + fmtDur(o.timer_minutes) + ' אצל הלקוח' : ' (אין שעת התחלה)'}. חסרים סכום ותשלום.`;
+    }
     if (/סיימתי (את )?(היום|יום)|סוף יום|גמרתי להיום/.test(t)) { const o = await act('workday', { action: 'end', time: at }); return `סיימת ב-${o.end}. סה״כ ${fmtDur(o.shift_min)} היום.`; }
     if (/(התחלתי|יוצא|יצאתי|מתחיל).*(לעבודה|יום)|התחלת יום/.test(t) && !/קניות|לקוח/.test(t)) { const o = await act('workday', { action: 'start', time: at }); return `רשמתי התחלת יום ב-${o.start}.`; }
-    if (/(יצאתי|הלכתי|יוצא|בדרך).*(קניות|חנות|לקנות)|התחלתי קניות/.test(t)) { const o = await act('timer', { action: 'start_trip', at }); return `טיימר קניות התחיל ב-${o.at}.`; }
-    if (/(סיימתי|גמרתי|חזרתי).*(קניות|חנות|מהחנות)|בדרך ל(לקוח|עבודה)/.test(t) && S.settings.timer && S.settings.timer.kind === 'trip') { const amt = /(\d+)\s*(₪|שקל|ש״ח)/.exec(t); const o = await act('timer', { action: 'finish', at, amount: amt ? +amt[1] : 0 }); return o.error ? o.error : `הקניות נמשכו ${fmtDur(o.minutes)}.${o.amount ? '' : ' לא נרשם סכום.'}`; }
+    if (/(יצאתי|הלכתי|יוצא|הולך|בדרך).*(קניות|חנות|לקנות)|התחלתי קניות/.test(t)) { const o = await act('timer', { action: 'start_trip', at }); return `טיימר קניות התחיל ב-${o.at}.`; }
     const arr = /(?:הגעתי|נכנסתי|התחלתי)\s+(?:ל|אצל\s+)?(?!לעבודה|יום)(.{2,25})/.exec(t);
-    if (arr && /הגעתי|נכנסתי|אצל/.test(t)) { const name = arr[1].replace(/\s*(ב?שעה|עכשיו).*$/, '').trim(); const o = await act('timer', { action: 'start_job', at, client_name: name }); return `טיימר התחיל אצל ${name} ב-${o.at}.`; }
+    if (arr && /הגעתי|נכנסתי|אצל/.test(t)) { const name = cleanName(arr[1]); const o = await act('timer', { action: 'start_job', at, client_name: name }); return `טיימר התחיל אצל ${name} ב-${o.at}.`; }
     if (/(סיימתי|שמתי באוטו|יצאתי מ)/.test(t) && S.settings.timer && S.settings.timer.kind === 'job') { const o = await act('timer', { action: 'finish', at }); return o.error ? o.error + ' (בלי מפתח Claude אני מבין רק פקודות פשוטות)' : `נשמר. הזמן אצל הלקוח: ${fmtDur(o.timer_minutes)}. חסרים סכום ותשלום – השלם בעבודה.`; }
     if (/כמה זמן/.test(t) && S.settings.timer) { const o = await toolTimer({ action: 'status' }); return `הטיימר רץ ${fmtDur(o.minutes)} (מ-${o.since}).`; }
     return null;

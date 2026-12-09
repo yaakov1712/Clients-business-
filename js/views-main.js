@@ -77,7 +77,7 @@ routes.home = () => {
   const hasData = S.jobs.length > 0;
 
   const el = app(`
-    <div class="head"><div><h1>${greet}</h1><div class="sub">${fmtLong(t)} · ${hebDate(t)}${hol ? ' · ' + esc(hol.name) : ''}</div><div class="sub faint">גרסה 6</div></div>
+    <div class="head"><div><h1>${greet}</h1><div class="sub">${fmtLong(t)} · ${hebDate(t)}${hol ? ' · ' + esc(hol.name) : ''}</div><div class="sub faint">גרסה 7</div></div>
       <div class="head-actions"><button type="button" class="round brand" aria-label="סוכן AI" onclick="agOpen()">${ic('spark')}</button><a class="round" href="#caller" title="מי מתקשר?">${ic('incoming')}</a></div></div>
 
     ${hasData ? `<a class="hero" href="#reports?u=month&cal=${heb ? 'h' : 'g'}" style="display:block;color:#fff">
