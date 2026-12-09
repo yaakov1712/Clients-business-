@@ -217,6 +217,7 @@ async function toolTimer(a) {
   return { error: 'פעולה לא מוכרת' };
 }
 
+async function toolDayLog(a) { return dayLog(a.action, { date: a.date, time: a.time, kind: a.kind, start: a.start, end: a.end, minutes: a.minutes }, aSave); }
 async function toolWorkday(a) {
   const date = okDate(a.date);
   const ex = S.workdays.find(w => w.date === date);
@@ -312,6 +313,7 @@ const AG_TOOLS = [
   { name: 'save_event', description: 'יצירה, הזזה, עדכון או מחיקה של אירוע ביומן. להזזה: event_id + date/start/end חדשים. מחזיר clashes_with אם יש התנגשות.', input_schema: { type: 'object', properties: { event_id: { type: 'string' }, delete: { type: 'boolean' }, title: { type: 'string' }, date: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, duration_min: { type: 'number' }, all_day: { type: 'boolean' }, client_name: { type: 'string' }, address: { type: 'string' }, notes: { type: 'string' }, color: { type: 'string', enum: EV_COLORS.map(c => c[0]) } } }, run: toolEvent },
   { name: 'find_events', description: 'אירועים ביומן בטווח תאריכים (ברירת מחדל: השבועיים הקרובים).', input_schema: { type: 'object', properties: { date_from: { type: 'string' }, date_to: { type: 'string' } } }, run: toolFindEvents },
   { name: 'timer', description: 'טיימר: start_job (הגעתי ללקוח), start_trip (יצאתי לקניות), finish (סיימתי אצל הלקוח / חזרתי מהקניות – שומר עבודה או קנייה עם השעות), cancel, status. at = שעה HH:MM אם המשתמש אמר שהתחיל/סיים בשעה אחרת מעכשיו. בסיום עבודה אפשר להעביר את כל שדות save_job (price, materials, paid…). בסיום קניות: store, amount, method.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start_job', 'start_trip', 'finish', 'cancel', 'status'] }, at: { type: 'string' }, client_name: { type: 'string' }, store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, price: { type: 'number' }, materials: { type: 'number' }, description: { type: 'string' }, paid: { type: 'string', enum: ['full', 'partial', 'none'] }, paid_amount: { type: 'number' }, pay_method: { type: 'string' }, phone: { type: 'string' }, address: { type: 'string' }, source_text: { type: 'string' }, notes: { type: 'string' } }, required: ['action'] }, run: toolTimer },
+  { name: 'day_log', description: 'סדר יום ותפילות: wake (קמתי), leave (יצאתי לעבודה), end (סיימתי את היום), pstart (התחלתי תפילה – kind: שחרית/מנחה/ערבית), pend (סיימתי תפילה), padd (תפילה שכבר הייתה: kind + start/end או minutes), get (סיכום היום: זמן עבודה, אצל לקוחות, תפילה, נטו). time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['wake', 'leave', 'end', 'pstart', 'pend', 'padd', 'get'] }, kind: { type: 'string', enum: ['שחרית', 'מנחה', 'ערבית'] }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, minutes: { type: 'number' }, date: { type: 'string' } }, required: ['action'] }, run: toolDayLog },
   { name: 'workday', description: 'שעות יום העבודה: start (התחלתי/יצאתי לעבודה), end (סיימתי את היום), off (יום חופש), set, get. time=HH:MM אם לא עכשיו.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'end', 'off', 'set', 'get'] }, date: { type: 'string' }, time: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, note: { type: 'string' }, off: { type: 'boolean' } }, required: ['action'] }, run: toolWorkday },
   { name: 'add_purchase', description: 'רישום קנייה בחנות (חומרים) – חנות, סכום, איך שולם, ושעות יציאה/חזרה או דקות.', input_schema: { type: 'object', properties: { store: { type: 'string' }, amount: { type: 'number' }, method: { type: 'string' }, date: { type: 'string' }, leave: { type: 'string' }, back: { type: 'string' }, minutes: { type: 'number' }, notes: { type: 'string' } }, required: ['amount'] }, run: toolPurchase },
   { name: 'add_money', description: 'תנועה בתזרים: הוצאה/הכנסה עסקית או אישית (דלק, ביטוח, מעשר, שכר דירה…). ledger biz/personal, kind in/out, account cash/bank (עסקי בלבד).', input_schema: { type: 'object', properties: { ledger: { type: 'string', enum: ['biz', 'personal'] }, kind: { type: 'string', enum: ['in', 'out'] }, amount: { type: 'number' }, category: { type: 'string' }, account: { type: 'string', enum: ['cash', 'bank'] }, date: { type: 'string' }, note: { type: 'string' } }, required: ['ledger', 'kind', 'amount'] }, run: toolMoney },
@@ -319,10 +321,10 @@ const AG_TOOLS = [
   { name: 'calc', description: 'מחשבון מדויק לחשבונות (+ - * / סוגריים). השתמש בו לכל חישוב שאינו טריוויאלי.', input_schema: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] }, run: toolCalc },
   { name: 'delete_item', description: 'מחיקה (המשתמש יתבקש לאשר): kind = job / event / purchase / money / client.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['job', 'event', 'purchase', 'money', 'client'] }, id: { type: 'string' } }, required: ['kind', 'id'] }, run: toolDelete },
   { name: 'undo_last', description: 'ביטול כל מה שהסוכן שינה בבקשה הקודמת (אם המשתמש אומר "בטל" / "טעיתי").', input_schema: { type: 'object', properties: {} }, run: agUndo },
-  { name: 'open_screen', description: 'מעבר למסך באפליקציה: #home #cal?v=day&d=YYYY-MM-DD #jobs #clients #debts #reports #materials #cash/biz #hours #fill', input_schema: { type: 'object', properties: { hash: { type: 'string' } }, required: ['hash'] }, run: toolOpen },
+  { name: 'open_screen', description: 'מעבר למסך באפליקציה: #home #cal?v=day&d=YYYY-MM-DD #jobs #clients #debts #reports #materials #cash/biz #hours #day #fill', input_schema: { type: 'object', properties: { hash: { type: 'string' } }, required: ['hash'] }, run: toolOpen },
 ];
-const TOOL_LABEL = { find_clients: 'מחפש לקוחות', save_client: 'לקוח', save_job: 'עבודה', add_payment: 'תשלום', find_jobs: 'מחפש עבודות', save_event: 'יומן', find_events: 'בודק יומן', timer: 'טיימר', workday: 'שעות היום', add_purchase: 'קנייה', add_money: 'תזרים', report: 'מחשב סיכום', calc: 'מחשבון', delete_item: 'מחיקה', undo_last: 'ביטול', open_screen: 'פותח מסך' };
-const READ_ONLY = new Set(['find_clients', 'find_jobs', 'find_events', 'report', 'calc', 'open_screen']);
+const TOOL_LABEL = { find_clients: 'מחפש לקוחות', save_client: 'לקוח', save_job: 'עבודה', add_payment: 'תשלום', find_jobs: 'מחפש עבודות', save_event: 'יומן', find_events: 'בודק יומן', timer: 'טיימר', workday: 'שעות היום', day_log: 'סדר יום', add_purchase: 'קנייה', add_money: 'תזרים', report: 'מחשב סיכום', calc: 'מחשבון', delete_item: 'מחיקה', undo_last: 'ביטול', open_screen: 'פותח מסך' };
+const READ_ONLY = new Set(['day_summary', 'find_clients', 'find_jobs', 'find_events', 'report', 'calc', 'open_screen']);
 
 function agSystem() {
   const t = today(), now = new Date();
@@ -340,6 +342,7 @@ ${S.clients.length} לקוחות, ${S.jobs.length} עבודות באפליקצי
 כללים:
 - פעל מיד כשהבקשה ברורה. שאל שאלה אחת קצרה רק כשחסר דבר שאי אפשר להסיק (למשל מי הלקוח כשמסיימים עבודה בלי שם). אל תבקש אישור לפעולות רגילות.
 - "התחלתי לצאת לעבודה / יצאתי מהבית" → workday start. "סיימתי את היום" → workday end. "יצאתי לקניות" → timer start_trip. "סיימתי קניות / חזרתי" → timer finish (store, amount אם נאמרו). "אני בדרך ללקוח" אחרי קניות → סגור את טיימר הקניות (finish) ואמור כמה זמן נמשכו הקניות. "הגעתי ללקוח X" → timer start_job. "סיימתי אצל הלקוח / שמתי באוטו" → timer finish עם כל הפרטים (סכום, חומרים, תשלום). "כמה זמן הייתי אצל הלקוח" → timer finish/status או find_jobs ותענה במספרים.
+- סדר יום (כלי day_log): "קמתי" → wake. "יצאתי לעבודה" → leave (או workday start). "התחלתי מנחה/שחרית/ערבית / הולך להתפלל" → pstart. "סיימתי להתפלל" → pend. "התפללתי מנחה 15 דקות" → padd. "סיימתי את היום" → end. "כמה זמן עבדתי / כמה בתפילה / מה הנטו" → day_log get ותענה במספרים: זמן עבודה כולל, אצל לקוחות, תפילה, ונטו בלי תפילה.
 - אם המשתמש אומר שהתחיל/סיים לפני X דקות או בשעה מסוימת – חשב את השעה והעבר ב-at/time/start/end (פורמט HH:MM).
 - תאריכים יחסיים (מחר, יום שלישי הבא) לפי הרשימה למעלה, בפורמט YYYY-MM-DD. כשאין שעת סיום לאירוע – שעה.
 - לקוח: save_job/save_event מזהים לקוח קיים לפי שם/טלפון ומסמנים לבד חדש/חוזר ומקור. העבר source_text כפי שהמשתמש אמר ("וואטסאפ", "המלצה מכהן", "מייל", "אחי"). אם מוחזר candidates – שאל מי מהם. בלקוח חוזר אל תשאל מאיפה הגיע.
@@ -417,6 +420,7 @@ function agActLabel(u, out) {
   if (n === 'add_payment') return `תשלום ${money(num(a.amount))} · ${out.client || ''}`;
   if (n === 'save_event') return out.deleted ? `נמחק מהיומן: ${out.deleted}` : `יומן · ${out.title} · ${fmtDM(out.date)}${out.start ? ' ' + out.start + (out.end ? '–' + out.end : '') : ''}`;
   if (n === 'timer') return a.action === 'finish' ? (out.saved ? `נשמרה ${out.saved}` : `נשמרה עבודה · ${out.client || ''}`) + (out.timer_minutes ? ' · ' + fmtDur(out.timer_minutes) : out.minutes ? ' · ' + fmtDur(out.minutes) : '') : a.action === 'cancel' ? 'הטיימר בוטל' : `טיימר התחיל · ${out.started || ''}${out.at ? ' ' + out.at : ''}`;
+  if (n === 'day_log') return ({ wake: 'קמתי', leave: 'יצאתי לעבודה', end: 'סיימתי יום', pstart: 'התחילה ' + (a.kind || 'תפילה'), pend: 'תפילה הסתיימה', padd: 'תפילה נרשמה', get: 'סדר יום' })[a.action] + (a.time ? ' · ' + a.time : '');
   if (n === 'workday') return `שעות היום · ${out.start || '—'}${out.end ? '–' + out.end : ''}${out.off ? ' · חופש' : ''}`;
   if (n === 'add_purchase') return `קנייה · ${out.store || ''} · ${money(out.amount)}`;
   if (n === 'add_money') return `${out.kind === 'in' ? 'הכנסה' : 'הוצאה'} · ${out.category} · ${money(out.amount)}`;
@@ -434,6 +438,10 @@ async function localAgent(text) {
   AG.cur = [];
   try {
     if (/בטל|טעיתי/.test(t)) { const o = await act('undo_last', {}); return o.ok ? 'בוטל.' : 'אין מה לבטל.'; }
+    const kindOf = /שחר/.test(t) ? 'שחרית' : /ערבית|מעריב/.test(t) ? 'ערבית' : 'מנחה';
+    if (/^(קמתי|התעוררתי)|קמתי (ב|ל)/.test(t)) { const o = await act('day_log', { action: 'wake', time: at }); return `קמת ב-${o.wake}.`; }
+    if (/(סיימתי|גמרתי).*(להתפלל|תפילה|מנחה|שחרית|ערבית|מעריב)/.test(t)) { const o = await act('day_log', { action: 'pend', time: at }); return o.error || `התפילה הסתיימה. סה״כ תפילה היום: ${fmtDur(o.prayer_min)}.`; }
+    if (/(התחלתי|הולך|הלכתי|יוצא|יצאתי).*(להתפלל|תפילה|מנחה|שחרית|ערבית|מעריב)/.test(t)) { const o = await act('day_log', { action: 'pstart', kind: kindOf, time: at }); return o.error || `${kindOf} התחילה.`; }
     if (/סיימתי (את )?(היום|יום)|סוף יום|גמרתי להיום/.test(t)) { const o = await act('workday', { action: 'end', time: at }); return `סיימת ב-${o.end}. סה״כ ${fmtDur(o.shift_min)} היום.`; }
     if (/(התחלתי|יוצא|יצאתי|מתחיל).*(לעבודה|יום)|התחלת יום/.test(t) && !/קניות|לקוח/.test(t)) { const o = await act('workday', { action: 'start', time: at }); return `רשמתי התחלת יום ב-${o.start}.`; }
     if (/(יצאתי|הלכתי|יוצא|בדרך).*(קניות|חנות|לקנות)|התחלתי קניות/.test(t)) { const o = await act('timer', { action: 'start_trip', at }); return `טיימר קניות התחיל ב-${o.at}.`; }

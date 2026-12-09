@@ -431,7 +431,13 @@ function dayStats(date) {
   else if (wd && wd.start && wd.end) shift = spanMin(wd.start, wd.end);
   else if (starts.length && ends.length) shift = Math.max(0, Math.max(...ends) - Math.min(...starts));
   const profit = sum(jobs.filter(j => j.status === 'closed'), profitOf);
-  return { date, jobs, trips, wd, work, travel, shift, total: Math.max(shift, work + travel), profit, off: !!(wd && wd.off),
+  const prayers = ((wd && wd.prayers) || []).slice().sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+  const isToday = date === today();
+  const prayerMin = sum(prayers, p => (p.start ? (p.end ? spanMin(p.start, p.end) : isToday ? spanMin(p.start, nowHM()) : 0) : 0));
+  const awakeEnd = (wd && wd.end) || (isToday ? nowHM() : '');
+  const awake = wd && wd.wake && awakeEnd ? spanMin(wd.wake, awakeEnd) : 0;
+  const total = Math.max(shift, work + travel);
+  return { date, jobs, trips, wd, work, travel, shift, total, profit, wake: (wd && wd.wake) || '', prayers, prayerMin, awake, net: Math.max(0, total - prayerMin), off: !!(wd && wd.off),
     start: starts.length ? min2hm(Math.min(...starts)) : '', end: ends.length ? min2hm(Math.max(...ends)) : '' };
 }
 
